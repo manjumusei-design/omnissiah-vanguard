@@ -91,6 +91,15 @@ function footOf(board: TileKind[][], anim: Anim): ScreenPos {
   : anim.typeId === 'turret'
     ? TURRET_FOOT_OFFSET
     : ENEMY_TYPES[anim.typeId as EnemyTypeId].footOffset;
+    const walk = anim.walk;
+    if (walk && walk.index < walk.path.length) {
+    const from = walk.index === 0 ? walk.origin : walk.path[walk.index - 1]!;
+    const to = walk.path[walk.index]!;
+    const t = Math.min(1, walk.timer / walk.stepTime);
+    const a = tileFoot(board, from, offset);
+    const b = tileFoot(board, to, offset);
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  }
   return tileFoot(board, anim.grid, offset);
 }
 
@@ -171,6 +180,7 @@ export class Presenter {
         if (!anim || event.path.length === 0) continue;
         anim.walk = {
           path: event.path.map((p) => ({ ...p })),
+          origin: { ...anim.grid },
           index: 0,
           timer: 0,
           stepTime: event.unitId === 'player' ? PLAYER_STEP_SECONDS : ENEMY_STEP_SECONDS,
@@ -228,7 +238,13 @@ export class Presenter {
       } else if (event.type === 'push') {
         const anim = this.anims.get(event.unitId);
         if (!anim) continue;
-        anim.walk = { path: [{ ...event.to }], index: 0, timer: 0, stepTime: PUSH_SECONDS };
+        anim.walk = {
+          path: [{ ...event.to }],
+          origin: { ...anim.grid },
+          index: 0,
+          timer: 0,
+          stepTime: PUSH_SECONDS,
+        };
         anim.moving = true;
         segs.push({ kind: 'walk', anim });
       }

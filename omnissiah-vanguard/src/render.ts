@@ -11,6 +11,7 @@ import {
   DEEP_RED,
   GUNMETAL,
   NEAR_BLACK,
+  PALE_GREEN,
   SIGNAL_GREEN,
   SLATE_DARK,
   VOID_DARK,
@@ -55,11 +56,11 @@ export interface UnitView {
   label: string | null;
   showHpBar: boolean;
   flash: number;
-  alpha: number; 
+  alpha: number;
   tint?: number;
 }
 
-export interface Floaterview {
+export interface FloaterView {
   pos: ScreenPos;
   text: string;
   color: string;
@@ -88,7 +89,7 @@ export interface IntentView {
 
 export interface Scene {
   board: TileKind[][];
-  threat: Set<string>;
+  threat: Map<string, number>;
   showThreat: boolean;
   reachable: Set<string>;
   units: UnitView[];
@@ -233,12 +234,15 @@ function drawFloorDiamond(
   gx: number,
   gy: number,
 ): void {
+  diamondPath(ctx, cx, cy, TILE_W + 2, TILE_H + 2);
+  ctx.fillStyle = VOID_DARK;
+  ctx.fill();
   const tex = floorTexture();
   if (tex) {
     const s = floorSample(gx, gy);
     drawDiamondTexture(ctx, tex, cx, cy, s.sx, s.sy, FLOOR_SAMPLE);
     diamondPath(ctx, cx, cy);
-    ctx.globalAlpha = light ? 0.25 : 0.45;
+    ctx.globalAlpha = light ? 0.25 : 0.75;
     ctx.fillStyle = light ? ASH_GRAY : VOID_DARK;
     ctx.fill();
     ctx.globalAlpha = 1;
@@ -354,25 +358,38 @@ function drawTile(
   }
 }
 
-function drawThreat(ctx: CanvasRenderingContext2D, g: GridPos, camera: Camera): void {
+function drawThreat(ctx: CanvasRenderingContext2D, g: GridPos, camera: Camera, cover: number): void {
   const s = toScreen(g);
   diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-  ctx.globalAlpha = 0.22;
-  ctx.fillStyle = SIGNAL_GREEN;
-  ctx.fill();
-  ctx.globalAlpha = 0.55;
+  if (cover >= 3) {
+    ctx.globalAlpha = 0.2;
+    ctx.fillStyle = PALE_GREEN;
+    ctx.fill();
+  } else if (cover === 2) {
+    ctx.globalAlpha = 0.1;
+    ctx.fillStyle = PALE_GREEN;
+    ctx.fill();
+  }
+  ctx.globalAlpha = cover === 1 ? 0.35 : 0.55;
   ctx.strokeStyle = SIGNAL_GREEN;
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.globalAlpha = 1;
 }
 
-function drawReachable(ctx: CanvasRenderingContext2D, g: GridPos, camera: Camera): void {
+function drawReachable(
+  ctx: CanvasRenderingContext2D,
+  g: GridPos,
+  camera: Camera,
+  alpha: number,
+): void {
   const s = toScreen(g);
   diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+  ctx.globalAlpha = alpha;
   ctx.strokeStyle = BONE;
   ctx.lineWidth = 2;
   ctx.stroke();
+  ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
 }
 
@@ -402,14 +419,14 @@ function drawTargetHighlights(ctx: CanvasRenderingContext2D, scene: Scene, camer
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.strokeStyle = BONE;
-    ctx.lineWidth - 2;
+    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.lineWidth = 1;
   }
 }
 
 function drawIntent(ctx: CanvasRenderingContext2D, intent: IntentView, camera: Camera): void {
-  const level = intent.strong ? 1 : 0.45;
+  const level = intent.strong ? 1 : 0.58;
   if (intent.path.length > 0) {
     ctx.globalAlpha = 0.4 * level;
     ctx.strokeStyle = BRASS;
@@ -425,7 +442,7 @@ function drawIntent(ctx: CanvasRenderingContext2D, intent: IntentView, camera: C
   }
   if (intent.destination) {
     const s = toScreen(intent.destination);
-    diamondPath(ctx, s.x +camera.x, s.y + camera.y);
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
     ctx.globalAlpha = 0.2 * level;
     ctx.fillStyle = BRASS;
     ctx.fill();
@@ -452,16 +469,27 @@ function drawPendingPath(ctx: CanvasRenderingContext2D, path: GridPos[], camera:
   const last = path.length - 1;
   for (const [i, g] of path.entries()) {
     const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y;
     const destination = i === last;
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
     if (destination) {
-      ctx.globalAlpha = 0.16;
+      diamondPath(ctx, cx, cy);
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = BONE;
+      ctx.fill();
+    } else {
+      diamondPath(ctx, cx, cy, TILE_W * 0.55, TILE_H * 0.55);
+      ctx.globalAlpha = 0.3;
       ctx.fillStyle = BONE;
       ctx.fill();
     }
-    ctx.globalAlpha = destination ? 1 : 0.6;
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = destination ? 1 : 0.85;
     ctx.strokeStyle = BONE;
-    ctx.lineWidth = destination ? 2: 1;
+    ctx.lineWidth = destination ? 2.5 : 1.5;
+    ctx.stroke();
+    diamondPath(ctx, cx, cy, TILE_W * 0.55, TILE_H * 0.55);
+    ctx.lineWidth = 1;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -505,7 +533,7 @@ function drawUnits(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera):
       ctx.font = '9px "Courier New", monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = BONE;
-      ctx.fillText(unit.label, px, topY -3);
+      ctx.fillText(unit.label, px, topY - 3);
       ctx.textAlign = 'left';
     }
     drawPixelRect(ctx, px - 16, topY, 32, 4, NEAR_BLACK);
@@ -600,12 +628,13 @@ export function drawScene(
   }
 
   if (scene.showThreat) {
-    for (const key of scene.threat) {
-      drawThreat(ctx, parseKey(key), camera);
+    for (const [key, cover] of scene.threat) {
+      drawThreat(ctx, parseKey(key), camera, cover);
     }
   }
+  const movePending = scene.pendingPath !== null && scene.pendingPath.length > 0;
   for (const key of scene.reachable) {
-    drawReachable(ctx, parseKey(key), camera);
+    drawReachable(ctx, parseKey(key), camera, movePending ? 0.3 : 1);
   }
   drawTargetHighlights(ctx, scene, camera);
   if (scene.intent) {

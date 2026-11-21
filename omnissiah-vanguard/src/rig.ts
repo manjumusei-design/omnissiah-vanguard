@@ -414,7 +414,7 @@ export function drawRig(
   ctx.translate(Math.round(footX), Math.round(footY));
   ctx.rotate(gait.wobbleRad);
   if (facing === 3) ctx.scale(-1, 1);
-  
+
   const dendritesAfterBody = pose === 'back';
   if (!dendritesAfterBody) drawDendrites(ctx, phase);
 
@@ -584,6 +584,21 @@ export function drawEnemy(
 }
 
 export const TURRET_SCALE = 1.6;
+
+export function enemyHitRect{
+  typeId: EnemyTypeId,
+  footX: number,
+  footY: number,
+): { left: number; top: number; right: number; bottom: number } {
+  const scale = ENEMY_TYPES[typeId].scale;
+  const margin = 4;
+  return {
+    left: footX - 16 * scale - margin,
+    top: footY - 31 * scale - margin,
+    right: footX + 16 * scale + margin,
+    bottom: footY + scale + margin,
+  };
+}
 
 const paintTurretFallback = (ctx: CanvasRenderingContext2D): void => {
   outlinedRect(ctx, 10, 19, 12, 9, GUNMETAL);
