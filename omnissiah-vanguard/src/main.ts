@@ -5,7 +5,7 @@ import {
   MOVE_RANGE,
   PLAYER_MAX_HP,
   castRite,
-  computeAllThreat,
+  computeThreatCounts,
   createCombat,
   drawCards,
   endPlayerTurn,
@@ -13,8 +13,9 @@ import {
   movePlayer,
   type CombatState,
 } from './combat';
-import type { EnemyTypeId } from './enemies';
-import { loadEnemyArt, loadRig, loadTurretArt } from './rig';
+import { ENEMY_TYPES, type EnemyTypeId } from './enemies';
+import { enemyHitRect, loadEnemyArt, loadRig, loadTurretArt } from './rig';
+import { tileFoot } from './render';
 import { loadBoardTextures } from './textures';
 import { toGrid, toScreen, type GridPos } from './projection';
 import { BRASS } from './palette';
@@ -24,8 +25,8 @@ import {
   type Camera,
   type IntentView,
   type Scene,
-} from './render'
-import { nextFloaterPos, Presenter } from './present';
+} from './render';
+import { Presenter } from './present';
 import { planEnemyTurn } from './combat';
 import { blocksNewAction, canConfirm, pendingStatus, type PendingAction } from './pending';
 import { castHint, castTargeting, type CastTargeting } from './targeting';
@@ -58,7 +59,7 @@ const MSG_SECONDS = 2.4;
 
 const WIN_TEXT = 'SANCTIFIED - THE SHRINE IS CLEARED';
 const LOSE_TEXT = 'THE OMNISSIAH CLAIMS ANOTHER SERVITOR';
-const SPAWN = { x: 6, y: 4};
+const SPAWN = { x: 6, y: 4 };
 
 const DIRS8: ReadonlyArray<readonly [number, number]> = [
   [1, 0], [-1, 0], [0, 1], [0, -1],
@@ -96,10 +97,10 @@ function computePaths(state: CombatState): Map<string, GridPos[]> {
   const start = tileKey(state.player.pos.x, state.player.pos.y);
   const paths = new Map<string, GridPos[]>([[start, []]]);
   const queue: Array<{ pos: GridPos; path: GridPos[] }> = [{ pos: { ...state.player.pos }, path: [] }];
-  while (queue.length >0) {
-    const  node = queue.shift()!;
+  while (queue.length > 0) {
+    const node = queue.shift()!;
     if (node.path.length >= MOVE_RANGE) continue;
-    for (const[dx, dy] of DIRS8) {
+    for (const [dx, dy] of DIRS8) {
       const next: GridPos = { x: node.pos.x + dx, y: node.pos.y + dy };
       const key = tileKey(next.x, next.y);
       if (paths.has(key) || isBlocked(state.board, next.x, next.y) || occupied.has(key)) continue;
@@ -127,9 +128,9 @@ const restartButton = requireElement<HTMLButtonElement>('restart');
 const rewardPanel = requireElement<HTMLElement>('reward');
 const rewardDeck = requireElement<HTMLElement>('reward-deck');
 const declineButton = requireElement<HTMLButtonElement>('decline');
-const setDeckViewerClose = requireElement<HTMLButtonElement>('deck-viewer-close');
+const deckViewerClose = requireElement<HTMLButtonElement>('deck-viewer-close');
 
-const camera: Camera = { x: 0, y: 0};
+const camera: Camera = { x: 0, y: 0 };
 let background: HTMLCanvasElement;
 
 function fitCamera(): void {
@@ -158,7 +159,7 @@ let selectedCard: string | null = null;
 let pending: PendingAction | null = null;
 let confirmedOnce = false;
 let paths = new Map<string, GridPos[]>();
-let threat = new Set<string>();
+let threat = new Map<string, number>();
 let showThreat = false;
 let msgTimer = 0;
 
@@ -172,18 +173,18 @@ function handCards(): CardDef[] {
   return state.hand.map(cardDef);
 }
 
-function canAct(): boolean{
+function canAct(): boolean {
   return state.turn === 'player'
-  && !presenter.busy
-  && overlay.classList.contains('hidden')
-  && rewardPanel.classList.contains('hidden');
+    && !presenter.busy
+    && overlay.classList.contains('hidden')
+    && rewardPanel.classList.contains('hidden');
 }
 
 function refreshHud(): void {
   setEnergy(state.energy, ENERGY_PER_TURN);
   setIntegrity(state.player.hp, PLAYER_MAX_HP, state.player.armor);
   paths = computePaths(state);
-  threat = computeAllThreat(state);
+  threat = computeThreatCounts(state);
   setHand(handCards(), state.energy, selectedCard, canvas, handHandlers);
 }
 
@@ -193,7 +194,7 @@ function say(text: string): void {
   if (text) msgTimer = window.setTimeout(() => setMessage(''), MSG_SECONDS * 1000);
 }
 
-function refreshPendingIo(): void {
+function refreshPendingUi(): void {
   confirmButton.disabled = pending === null;
   cancelButton.disabled = pending === null;
   endTurnButton.disabled = pending !== null;
@@ -218,7 +219,7 @@ function stageCast(
   targetUnitId: string | null,
   targetTile: GridPos | null,
 ): void {
-  pending = { kind: 'cast', cardId, target  UnitId, targetTile };
+  pending = { kind: 'cast', cardId, targetUnitId, targetTile };
   selectedCard = cardId;
   refreshPendingUi();
 }
@@ -247,7 +248,7 @@ function confirmPending(): void {
       return;
     }
     state = next;
-    setEnergy(state.energy,ENERGY_PER_TURN);
+    setEnergy(state.energy, ENERGY_PER_TURN);
     paths = new Map();
     presenter.play([{ type: 'move', unitId: 'player', path: action.path }], state, {}, afterAction);
     return;
@@ -322,6 +323,22 @@ function cast(cardId: string, targetUnitId: string | null, targetTile: GridPos |
   presenter.play(result.events, state, opts, afterAction);
 }
 
+function enemySpriteGridAt(canvasX: number, canvasY: number): GridPos | null {
+  let best: { pos: GridPos; footY: number } | null = null;
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue;
+    const typeId = enemy.typeId as EnemyTypeId;
+    const foot = tileFoot(state.board, enemy.pos, ENEMY_TYPES[typeId].footOffset);
+    const rect = enemyHitRect(typeId, foot.x + camera.x, foot.y + camera.y);
+    if (
+      canvasX < rect.left || canvasX > rect.right
+      || canvasY < rect.top || canvasY > rect.bottom
+    ) continue;
+    if (!best || foot.y > best.footY) best = { pos: { ...enemy.pos }, footY: foot.y };
+  }
+  return best?.pos ?? null;
+}
+
 function resolveCastClick(cardId: string, g: GridPos, fromDrop: boolean): void {
   const targets = castTargeting(state, cardId);
   const key = tileKey(g.x, g.y);
@@ -353,7 +370,11 @@ canvas.addEventListener('pointerdown', (e) => {
   });
   if (!canAct() || blocksNewAction(pending)) return;
   if (selectedCard) {
-    resolveCastClick(selectedCard, g, false);
+    const spriteGrid = enemySpriteGridAt(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+    );
+    resolveCastClick(selectedCard, spriteGrid ?? g, false);
     return;
   }
   const path = paths.get(tileKey(g.x, g.y));
@@ -396,7 +417,12 @@ const handHandlers: HandHandlers = {
   },
   onDrop(cardId, canvasX, canvasY) {
     if (!canAct() || blocksNewAction(pending)) return;
-    resolveCastClick(cardId, toGrid({ x: canvasX - camera.x, y: canvasY - camera.y }), true);
+    const spriteGrid = enemySpriteGridAt(canvasX, canvasY);
+    resolveCastClick(
+      cardId,
+      spriteGrid ?? toGrid({ x: canvasX - camera.x, y: canvasY - camera.y }),
+      true,
+    );
   },
   onSelect(cardId) {
     if (!canAct() || blocksNewAction(pending)) return;
@@ -505,7 +531,7 @@ rewardDeck.addEventListener('click', () => {
   showDeckViewer(true);
 });
 
-setDeckViewerClose.addEventListener('click', () => showDeckViewer(false));
+deckViewerClose.addEventListener('click', () => showDeckViewer(false));
 
 resize();
 window.addEventListener('resize', resize);
@@ -536,7 +562,7 @@ function frame(now: number): void {
     targetTiles: targets.tiles,
     targetEnemies: targets.enemies,
     intent: intentView(),
-    pendingPath: pending?.kind === 'move' ? pending.path: null,
+    pendingPath: pending?.kind === 'move' ? pending.path : null,
     floaters: fx.floaters,
     projectile: fx.projectile,
     ring: fx.ring,
@@ -564,11 +590,11 @@ interface OmvTestHook {
 
 declare global {
   interface Window {
-    _omvTest?: OmvTestHook;
+    __omvTest?: OmvTestHook;
   }
 }
 
-window.__omvTest = {  //ai helped me write this function fully to test stuff
+window.__omvTest = {
   load(setup) {
     const combat = createCombat(
       makeDemoBoard(),
@@ -611,7 +637,8 @@ window.__omvTest = {  //ai helped me write this function fully to test stuff
       fightsWon: run.fightsWon,
       sanctified: [...state.sanctified],
       stasisNext: state.stasisNext,
-      threatCount: computeAllThreat(state).size,
+      threatCount: computeThreatCounts(state).size,
+      threatCounts: Object.fromEntries(computeThreatCounts(state)),
       scannedTurns: state.scannedTurns,
       enemies: state.enemies.map((e) => ({ id: e.id, hp: e.hp, pos: e.pos, facing: e.facing })),
       turrets: state.turrets.map((t) => ({ id: t.id, pos: t.pos })),
@@ -620,7 +647,7 @@ window.__omvTest = {  //ai helped me write this function fully to test stuff
       pending: pending === null
         ? null
         : {
-            kind: pending.kxind,
+            kind: pending.kind,
             path: pending.kind === 'move' ? pending.path : null,
             cardId: pending.kind === 'cast' ? pending.cardId : null,
             targetUnitId: pending.kind === 'cast' ? pending.targetUnitId : null,
