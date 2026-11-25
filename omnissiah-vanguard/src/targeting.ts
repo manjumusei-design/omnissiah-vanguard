@@ -90,6 +90,30 @@ export function castTargeting(state: CombatState, cardId: string): CastTargeting
   return targeting;
 }
 
+export function isNoTargetCast(cardId: string): boolean {
+  const card = CARDS.find((c) => c.id === cardId);
+  return card?.effect.kind === 'damage' && card.effect.shape === 'arc1';
+}
+
+export type CastClickDecision = 
+  | { action: 'stage'; targetUnitId: string | null; targetTile: GridPos | null }
+  | { action: 'reject' };
+
+export function resolveCastClick(state: CombatState, cardId: string, g: GridPos): CastClickDecision {
+  if (isNoTargetCast(cardId)) return { action: 'stage', targetUnitId: null, targetTile: null };
+  const targets = castTargeting(state, cardId);
+  const key = tileKey(g.x, g.y);
+  const enemy = state.enemies.find((e) => e.hp > 0 && e.pos.x === g.x && e.pos.y === g.y);
+  if (enemy && targets.enemies.has(key)) {
+    return { action: 'stage', targetUnitId: enemy.id, targetTile: g };
+  }
+  if (targets.tiles.has(key)) return { action: 'stage', targetUnitId: null, targetTile: g };
+  if (targets.tiles.size === 0 && targets.enemies.size === 0) {
+    return { action: 'stage', targetUnitId: null, targetTile: null };
+  }
+  return { action: 'reject' };
+}
+
 export function castHint(cardId: string): string {
   const card = CARDS.find((c) => c.id === cardId);
   if (!card) return 'NO TARGET IN RANGE';
