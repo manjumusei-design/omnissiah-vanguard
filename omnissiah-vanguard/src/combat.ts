@@ -846,8 +846,47 @@ function inAttackPosition(cur: CombatState, pos: GridPos, stats: EnemyType): boo
   return stats.attackRange === 1 || losClear(cur.board, pos, cur.player.pos);
 }
 
+function opensApproach(
+  cur: CombatState,
+  selfId: string,
+  q: GridPos,
+  playerPos: GridPos,
+  homeDist: number,
+  phaseWalls: boolean,
+): boolean {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const r = { x: q.x + dx, y: q.y + dy };
+      const passable = phaseWalls
+        ? cur.board[r.y]?.[r.x] !== undefined
+        : !isBlocked(cur.board, r.x, r.y);
+      if (!passable || isOccupied(cur, r, selfId)) continue;
+      if (chebyshev(r, playerPos) < homeDist) return true;
+    }
+  }
+  return false;
+}
+
+function betterStep(
+  a: GridPos,
+  aOpens: boolean,
+  b: GridPos,
+  bOpens: boolean,
+  playerPos: GridPos,
+): boolean {
+  const da = chebyshev(a, playerPos);
+  const db = chebyshev(b, playerPos);
+  if (da !== db) return db < da;
+  if (aOpens !== bOpens) return bOpens;
+  if (a.y !== b.y) return b.y < a.y;
+  return b.x < a.x;
+}
+
 function greedyStep(cur: CombatState, selfId: string, from: GridPos, playerPos: GridPos, phaseWalls: boolean): GridPos | null {
+  const homeDist = chebyshev(from, playerPos);
   let best: GridPos = { ...from };
+  let bestOpens = false;
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (dx === 0 && dy === 0) continue;
@@ -856,7 +895,11 @@ function greedyStep(cur: CombatState, selfId: string, from: GridPos, playerPos: 
         ? cur.board[q.y]?.[q.x] !== undefined
         : !isBlocked(cur.board, q.x, q.y);
       if (!passable || isOccupied(cur, q, selfId)) continue;
-      best = betterCandidate(best, q, playerPos);
+      const opens = opensApproach(cur, selfId, q, playerPos, homeDist, phaseWalls);
+      if (betterStep(best, bestOpens, q, opens, playerPos)) {
+        best = q;
+        bestOpens = opens;
+      }
     }
   }
   return best;

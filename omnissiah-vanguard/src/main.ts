@@ -29,7 +29,7 @@ import {
 import { Presenter } from './present';
 import { planEnemyTurn } from './combat';
 import { blocksNewAction, canConfirm, pendingStatus, type PendingAction } from './pending';
-import { castHint, castTargeting, type CastTargeting } from './targeting';
+import { castHint, castTargeting, resolveCastClick, type CastTargeting } from './targeting';
 import { tileKey } from './threat';
 import {
   DECK_CAP,
@@ -339,20 +339,10 @@ function enemySpriteGridAt(canvasX: number, canvasY: number): GridPos | null {
   return best?.pos ?? null;
 }
 
-function resolveCastClick(cardId: string, g: GridPos, fromDrop: boolean): void {
-  const targets = castTargeting(state, cardId);
-  const key = tileKey(g.x, g.y);
-  const enemy = enemyAt(g);
-  if (enemy && targets.enemies.has(key)) {
-    stageCast(cardId, enemy.id, g);
-    return;
-  }
-  if (targets.tiles.has(key)) {
-    stageCast(cardId, null, g);
-    return;
-  }
-  if (targets.tiles.size === 0 && targets.enemies.size === 0) {
-    stageCast(cardId, null, null);
+function attemptCast(cardId: string, g: GridPos, fromDrop: boolean): void {
+  const decision = resolveCastClick(state, cardId, g);
+  if (decision.action === 'stage') {
+    stageCast (cardId, decision.targetUnitId, decision.targetTile);
     return;
   }
   invalidCast(castHint(cardId));
@@ -374,7 +364,7 @@ canvas.addEventListener('pointerdown', (e) => {
       e.clientX - rect.left,
       e.clientY - rect.top,
     );
-    resolveCastClick(selectedCard, spriteGrid ?? g, false);
+    attemptCast(selectedCard, spriteGrid ?? g, false);
     return;
   }
   const path = paths.get(tileKey(g.x, g.y));
@@ -418,7 +408,7 @@ const handHandlers: HandHandlers = {
   onDrop(cardId, canvasX, canvasY) {
     if (!canAct() || blocksNewAction(pending)) return;
     const spriteGrid = enemySpriteGridAt(canvasX, canvasY);
-    resolveCastClick(
+    attemptCast(
       cardId,
       spriteGrid ?? toGrid({ x: canvasX - camera.x, y: canvasY - camera.y }),
       true,
