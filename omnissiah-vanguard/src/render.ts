@@ -23,7 +23,7 @@ import {
   drawRig,
   drawShadow,
   drawTurret,
-  PART_SIZE,
+  enemySpriteTopRow,
   PRIEST_SCALE,
 } from './rig';
 import { ENEMY_TYPES, type EnemyTypeId } from './enemies';
@@ -512,6 +512,11 @@ function drawUnitView(ctx: CanvasRenderingContext2D, unit: UnitView, camera: Cam
   });
 }
 
+const LABEL_BAR_GAP_PX = 4;
+const LABEL_FONT = '9px "Courier New", monospace';
+const LABEL_BASELINE_TO_PILL_TOP = 9;
+const PILL_PAD_X = 3;
+
 function drawUnits(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
   const entries: Array<{ y: number; paint: () => void }> = [];
   for (const unit of scene.units) {
@@ -526,19 +531,32 @@ function drawUnits(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera):
 
   for (const unit of scene.units) {
     if (!unit.showHpBar) continue;
-    const type = ENEMY_TYPES[unit.typeId as EnemyTypeId];
+    const typeId = unit.typeId as EnemyTypeId;
+    const type = ENEMY_TYPES[typeId];
     const px = unit.foot.x + camera.x;
-    const topY = unit.foot.y + camera.y - PART_SIZE * type.scale - 10;
+    const headY = unit.foot.y + camera.y - (31 - enemySpriteTopRow(typeId)) * type.scale;
+    const barY = headY - LABEL_BAR_GAP_PX;
     if (unit.label) {
-      ctx.font = '9px "Courier New", monospace';
+      ctx.font = LABEL_FONT;
       ctx.textAlign = 'center';
+      const textWidth = ctx.measureText(unit.label).width;
+      ctx.globalAlpha = 0.72;
+      drawPixelRect(
+        ctx,
+        px - textWidth / 2 - PILL_PAD_X,
+        barY - LABEL_BASELINE_TO_PILL_TOP,
+        textWidth + PILL_PAD_X * 2,
+        11,
+        NEAR_BLACK,
+      );
+      ctx.globalAlpha = 1;
       ctx.fillStyle = BONE;
-      ctx.fillText(unit.label, px, topY - 3);
+      ctx.fillText(unit.label, px, barY -4);
       ctx.textAlign = 'left';
     }
-    drawPixelRect(ctx, px - 16, topY, 32, 4, NEAR_BLACK);
+    drawPixelRect(ctx, px - 16, barY, 32, 4, NEAR_BLACK);
     const fill = Math.round(30 * Math.max(0, Math.min(1, unit.hpRatio)));
-    if (fill > 0) drawPixelRect(ctx, px - 15, topY + 1, fill, 2, DEEP_RED);
+    if (fill > 0) drawPixelRect(ctx, px - 15, barY + 1, fill, 2, DEEP_RED);
   }
 }
 
