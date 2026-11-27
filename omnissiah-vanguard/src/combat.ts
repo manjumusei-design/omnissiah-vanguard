@@ -55,7 +55,7 @@ export const MOVE_RANGE = 3;
 export const ENERGY_PER_TURN = 3;
 export const HAND_SIZE = 5;
 export const HAZARD_DAMAGE = 2;
-export const RAISE_RANGE_BONUS = 1;
+export const RAISED_RANGE_BONUS = 1;
 export const SANCTIFIED_BONUS = 2;
 export const PLAYER_MAX_HP = 30;
 export const TURRET_CAP = 3;
@@ -70,7 +70,7 @@ const FACING_DELTAS: ReadonlyArray<readonly [number, number]> = [
   [0, 1], [1, 0], [0, -1], [-1, 0],
 ];
 
-export const START_DECK: string[] = [
+export const STARTER_DECK: string[] = [
   'las-prayer', 'las-prayer', 'las-prayer',
   'cog-step', 'cog-step',
   'binharic-lash', 'binharic-lash',
@@ -194,7 +194,7 @@ export function createCombat(
     nextUnitId: enemies.length + 1,
   };
 }
-  
+
 function cloneFighter(fighter: Fighter): Fighter {
   return { ...fighter, pos: { ...fighter.pos }, statuses: [...fighter.statuses] };
 }
@@ -219,7 +219,7 @@ function findFighter(state: CombatState, id: string): Fighter | undefined {
 function isOccupied(state: CombatState, pos: GridPos, selfId: string): boolean {
   return [state.player, ...state.enemies].some(
     (f) => f.id !== selfId && f.hp > 0 && f.pos.x === pos.x && f.pos.y === pos.y,
-  ) || state.turrets.some((t) => t.pos.x === pos.x && pos.y === pos.y);
+  ) || state.turrets.some((t) => t.pos.x === pos.x && t.pos.y === pos.y);
 }
 
 export function isTileFree(state: CombatState, pos: GridPos): boolean {
@@ -243,7 +243,7 @@ export function coneTiles(pos: GridPos, facing: Facing): GridPos[] {
   const [fx, fy] = FACING_DELTAS[facing]!;
   const ahead = { x: pos.x + fx, y: pos.y + fy };
   const sx = fx === 0 ? 1 : 0;
-  const sy = fy === 0 ? 1: 0;
+  const sy = fy === 0 ? 1 : 0;
   return [
     ahead,
     { x: ahead.x + sx, y: ahead.y + sy },
@@ -252,9 +252,9 @@ export function coneTiles(pos: GridPos, facing: Facing): GridPos[] {
 }
 
 export function lineTiles(board: TileKind[][], from: GridPos, range: number): GridPos[] {
-  const titles: GridPos[] = [];
+  const tiles: GridPos[] = [];
   for (const [dx, dy] of FACING_DELTAS) {
-    for (let i = 1; i <=range; i++) {
+    for (let i = 1; i <= range; i++) {
       const tile = { x: from.x + dx * i, y: from.y + dy * i };
       if (isBlocked(board, tile.x, tile.y)) break;
       tiles.push(tile);
@@ -273,7 +273,7 @@ export function tilesWithin(center: GridPos, radius: number): GridPos[] {
   return tiles;
 }
 
-export function movePlayer(state: CombatState, path: GridPos[]): CombatState { 
+export function movePlayer(state: CombatState, path: GridPos[]): CombatState {
   if (state.turn !== 'player' || path.length === 0 || path.length > MOVE_RANGE) return state;
   if (state.energy < path.length) return state;
   let from = state.player.pos;
@@ -294,7 +294,7 @@ export function movePlayer(state: CombatState, path: GridPos[]): CombatState {
 
 function drawOne(state: CombatState, rng: () => number): boolean {
   if (state.deck.length === 0) {
-    if (state.deck.length === 0) return false;
+    if (state.discard.length === 0) return false;
     const reshuffled: string[] = [];
     while (state.discard.length > 0) {
       const index = Math.floor(rng() * state.discard.length);
@@ -346,7 +346,7 @@ export function castRite(
     });
     if (next.player.hp === 0) next.turn = 'lost';
   }
-  return {state: next, events: applied.events };
+  return { state: next, events: applied.events };
 }
 
 function applyEffect(
@@ -418,11 +418,11 @@ function applyDamageEffect(
     if (!inDamageShape(state, effect, snapshot.pos)) continue;
     const enemy = cur.enemies.find((e) => e.id === snapshot.id);
     if (!enemy || enemy.hp <= 0) continue;
-    const result = strike(cur, enemy, effects, rng);
+    const result = strike(cur, enemy, effect, rng);
     cur = result.state;
     events.push(...result.events);
   }
-  return {state: cur, events };
+  return { state: cur, events };
 }
 
 function inDamageShape(
@@ -433,7 +433,7 @@ function inDamageShape(
   const player = state.player.pos;
   switch (effect.shape) {
     case 'single':
-      return false;
+      return false; 
     case 'line': {
       if (pos.x !== player.x && pos.y !== player.y) return false;
       if (chebyshev(player, pos) > castRange(state, effect.range)) return false;
@@ -520,11 +520,7 @@ function applyPull(
 
   const next = cloneState(state);
   const pulled = next.enemies.find((e) => e.id === enemy.id)!;
-  const dx = next.player.pos.x - pulled.pos.x;
-  const dy = next.player.pos.y - pulled.pos.y;
-  const step = Math.abs(dx) >= Math.abs(dy)
-    ? { x: Math.sign(dx), y: 0 }
-    : { x: 0, y: Math.sign(dy) };
+  const step = dominantStep(next.player.pos.x - pulled.pos.x, next.player.pos.y - pulled.pos.y);
   const dest = { x: pulled.pos.x + step.x, y: pulled.pos.y + step.y };
   if (!isTileFree(next, dest)) return { state: next, events: [] };
   pulled.facing = facingFromDelta(step.x, step.y);
@@ -537,10 +533,10 @@ function applyMoveStep(
   targetTile: GridPos | null,
 ): { state: CombatState; events: CombatEvent[] } | null {
   if (!targetTile) return null;
-  if (chebyshev(state.player.pos, targetTile) !==1) return null;
+  if (chebyshev(state.player.pos, targetTile) !== 1) return null;
   if (!isTileFree(state, targetTile)) return null;
   const next = cloneState(state);
-  next.player.pos = {...targetTile };
+  next.player.pos = { ...targetTile };
   next.player.facing = facingFromDelta(targetTile.x - state.player.pos.x, targetTile.y - state.player.pos.y);
   return { state: next, events: [{ type: 'move', unitId: 'player', path: [{ ...targetTile }] }] };
 }
@@ -555,7 +551,7 @@ export function resolveAttack(
   target: Fighter,
   base: number,
   rng: () => number = Math.random,
-  opts: AttackingOptions = {},
+  opts: AttackOptions = {},
 ): { state: CombatState; events: CombatEvent[] } {
   const next = cloneState(state);
   const attackerRef = findFighter(next, attacker.id);
@@ -584,7 +580,7 @@ export function resolveAttack(
   ) {
     damage += SANCTIFIED_BONUS;
   }
-  const killed = applyWound(next, actualTarget, damage, opts.ignoreArmor ?? false);
+  const wound = applyWound(next, actualTarget, damage, opts.ignoreArmor ?? false);
   if (next.enemies.length === 0) {
     next.turn = 'won';
   }
@@ -595,19 +591,55 @@ export function resolveAttack(
     from: { ...attackerRef.pos },
     damage,
     rear,
-    killed,
-  }];
+    killed: wound.killed,
+  }, ...wound.events];
   return { state: next, events };
 }
 
-function applyWound(state: CombatState, target: Fighter, damage: number, ignoreArmor: boolean): boolean {
+function applyWound(
+  state: CombatState,
+  target: Fighter,
+  damage: number,
+  ignoreArmor: boolean,
+): { killed: boolean; events: CombatEvent[] } {
   const absorbed = ignoreArmor ? 0 : Math.min(target.armor, damage);
   target.armor -= absorbed;
   target.hp = Math.max(0, target.hp - (damage - absorbed));
-  if (target.hp === 0 && target.id !== 'player') {
-    state.enemies = state.enemies.filter((e) => e.id !== target.id);
+  const events: CombatEvent[] = [];
+  const killed = target.hp === 0;
+  if (killed && target.id !== 'player') reapEnemy(state, target, events);
+  return { killed, events };
+}
+
+function reapEnemy(state: CombatState, dead: Fighter, events: CombatEvent[]): void {
+  state.enemies = state.enemies.filter((e) => e.id !== dead.id);
+  if (dead.typeId === 'scarab') fissionScarab(state, dead, events);
+}
+
+function fissionScarab(state: CombatState, dead: Fighter, events: CombatEvent[]): void {
+  const free: GridPos[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const tile = { x: dead.pos.x + dx, y: dead.pos.y + dy };
+      if (isTileFree(state, tile)) free.push(tile);
+    }
   }
-  return target.hp === 0;
+  free.sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const tile of free.slice(0, 2)) {
+    const unitId = `e${state.nextUnitId}`;
+    state.nextUnitId += 1;
+    state.enemies.push({
+      id: unitId,
+      typeId: 'scarab-half',
+      pos: { ...tile },
+      hp: ENEMY_TYPES['scarab-half'].maxHp,
+      facing: facingFromDelta(state.player.pos.x - tile.x, state.player.pos.y - tile.y),
+      armor: 0,
+      statuses: [],
+    });
+    events.push({ type: 'spawn', typeId: 'scarab-half', unitId, pos: { ...tile } });
+  }
 }
 
 function nearestTurretTarget(state: CombatState, from: GridPos): Fighter | null {
@@ -619,6 +651,54 @@ function nearestTurretTarget(state: CombatState, from: GridPos): Fighter | null 
     if (!best || betterCandidate(enemy.pos, best.pos, from) === enemy.pos) best = enemy;
   }
   return best;
+}
+
+function dominantStep(dx: number, dy: number): GridPos {
+  return Math.abs(dx) >= Math.abs(dy)
+    ? { x: Math.sign(dx), y: 0 }
+    : { x: 0, y: Math.sign(dy) };
+}
+
+function reapPush(state: CombatState, attacker: Fighter): CombatEvent[] {
+  if (state.player.hp <= 0) return [];
+  const step = dominantStep(
+    state.player.pos.x - attacker.pos.x,
+    state.player.pos.y - attacker.pos.y,
+  );
+  const dest = { x: state.player.pos.x + step.x, y: state.player.pos.y + step.y };
+  if (!isTileFree(state, dest)) return [];
+  const from = { ...state.player.pos };
+  state.player.pos = dest;
+  return [{ type: 'push', unitId: 'player', from, to: { ...dest } }];
+}
+
+function overwatchStep(state: CombatState, enemy: Fighter): CombatEvent[] {
+  const player = state.player;
+  if (player.hp <= 0 || chebyshev(enemy.pos, player.pos) !== 1) return [];
+  let best: GridPos | null = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const q = { x: enemy.pos.x + dx, y: enemy.pos.y + dy };
+      if (isBlocked(state.board, q.x, q.y) || isOccupied(state, q, enemy.id)) continue;
+      if (chebyshev(q, player.pos) <= 1) continue;
+      if (!best || fartherCandidate(best, q, player.pos) === q) best = q;
+    }
+  }
+  if (!best) return [];
+  const facing = facingFromDelta(player.pos.x - best.x, player.pos.y - best.y);
+  const fresh = state.enemies.find((e) => e.id === enemy.id)!;
+  fresh.pos = { ...best };
+  fresh.facing = facing;
+  return [{ type: 'move', unitId: fresh.id, path: [{ ...best }] }];
+}
+
+function fartherCandidate(a: GridPos, b: GridPos, playerPos: GridPos): GridPos {
+  const da = chebyshev(a, playerPos);
+  const db = chebyshev(b, playerPos);
+  if (da !== db) return da > db ? a : b;
+  if (a.y !== b.y) return a.y < b.y ? a : b;
+  return a.x < b.x ? a : b;
 }
 
 export function endPlayerTurn(state: CombatState): { state: CombatState; events: CombatEvent[] } {
@@ -637,9 +717,9 @@ export function endPlayerTurn(state: CombatState): { state: CombatState; events:
     if (fighter.statuses.includes('corrupted')) {
       fighter.hp = Math.max(0, fighter.hp - CORRUPTED_DAMAGE);
       events.push({ type: 'damage', unitId: fighter.id, amount: CORRUPTED_DAMAGE, killed: fighter.hp === 0 });
+      if (fighter.hp === 0 && fighter.id !== 'player') reapEnemy(next, fighter, events);
     }
   }
-  next.enemies = next.enemies.filter((e) => e.hp > 0);
   if (next.player.hp <= 0) {
     next.turn = 'lost';
   }
@@ -661,21 +741,19 @@ export function enemyTurn(
     if (!enemy || enemy.hp <= 0) continue;
     if (enemy.statuses.includes('scrambled')) {
       enemy.statuses = enemy.statuses.filter((s) => s !== 'scrambled');
-      events.push({ type: 'status', unitId: enemy.id, status: 'scrambled'});
+      events.push({ type: 'status', unitId: enemy.id, status: 'scrambled' });
       continue;
     }
-    const stats = enemyStats(enemy.typeId);
-    const effStats = stasis
-      ? { ...stats, moveRange: Math.max(1, stats.moveRange - 1) }
-      : stats;
-    const dist = chebyshev(enemy.pos, cur.player.pos);
-    if (dist <= effStats.attackRange && (effStats.attackRange === 1 || losClear(cur.board, enemy.pos, cur.player.pos))) {
-      const result = resolveAttack(cur, enemy, cur.player, effStats.attackDamage, rng);
+    const plan = planEnemy(cur, enemy, stasis);
+    if (plan.attackTarget) {
+      const result = resolveAttack(cur, enemy, cur.player, enemyStats(enemy.typeId).attackDamage, rng);
       cur = result.state;
       events.push(...result.events);
+      if (enemy.typeId === 'warrior') events.push(...reapPush(cur, enemy));
+      if (enemy.typeId === 'immortal') events.push(...overwatchStep(cur, enemy));
     } else {
-      const path = approach(cur, enemy, effStats);
-      if (path.length > 0) {
+      if (plan.movePath.length > 0) {
+        const path = plan.movePath;
         enemy.pos = path[path.length - 1]!;
         enemy.facing = facingFromDelta(cur.player.pos.x - enemy.pos.x, cur.player.pos.y - enemy.pos.y);
         events.push({ type: 'move', unitId: enemy.id, path });
@@ -683,9 +761,7 @@ export function enemyTurn(
       if (tileAt(cur.board, enemy.pos) === 'hazard') {
         enemy.hp = Math.max(0, enemy.hp - HAZARD_DAMAGE);
         events.push({ type: 'damage', unitId: enemy.id, amount: HAZARD_DAMAGE, killed: enemy.hp === 0 });
-        if (enemy.hp === 0) {
-          cur.enemies = cur.enemies.filter((e) => e.id !== enemy.id);
-        }
+        if (enemy.hp === 0) reapEnemy(cur, enemy, events);
       }
     }
     if (cur.player.hp <= 0 || cur.enemies.length === 0) break;
@@ -697,7 +773,7 @@ export function enemyTurn(
       if (!target) continue;
       const next = cloneState(cur);
       const victim = next.enemies.find((e) => e.id === target.id)!;
-      const killed = applyWound(next, victim, TURRET_DAMAGE, false);
+      const wound = applyWound(next, victim, TURRET_DAMAGE, false);
       events.push({
         type: 'attack',
         attackerId: turret.id,
@@ -705,8 +781,8 @@ export function enemyTurn(
         from: { ...turret.pos },
         damage: TURRET_DAMAGE,
         rear: false,
-        killed,
-      });
+        killed: wound.killed,
+      }, ...wound.events);
       cur = next;
       if (cur.enemies.length === 0) break;
     }
@@ -726,15 +802,41 @@ export function enemyTurn(
   return { state: cur, events };
 }
 
+export interface EnemyPlan {
+  movePath: GridPos[];
+  attackTarget: string | null;
+}
+
+function stasised(stats: EnemyType, stasis: boolean): EnemyType {
+  return stasis ? { ...stats, moveRange: Math.max(1, stats.moveRange - 1) } : stats;
+}
+
+function planEnemy(cur: CombatState, enemy: Fighter, stasis: boolean): EnemyPlan {
+  if (enemy.statuses.includes('scrambled')) return { movePath: [], attackTarget: null };
+  const stats = stasised(enemyStats(enemy.typeId), stasis);
+  const dist = chebyshev(enemy.pos, cur.player.pos);
+  if (dist <= stats.attackRange && (stats.attackRange === 1 || losClear(cur.board, enemy.pos, cur.player.pos))) {
+    return { movePath: [], attackTarget: cur.player.id };
+  }
+  return { movePath: approach(cur, enemy, stats), attackTarget: null };
+}
+
+export function planEnemyTurn(state: CombatState, enemy: Fighter): EnemyPlan {
+  return planEnemy(state, enemy, state.stasisNext);
+}
+
 function approach(cur: CombatState, enemy: Fighter, stats: EnemyType): GridPos[] {
   const path: GridPos[] = [];
   let pos = enemy.pos;
   for (let step = 0; step < stats.moveRange; step++) {
     if (inAttackPosition(cur, pos, stats)) break;
-    const candidate = greedyStep(cur, enemy.id, pos, cur.player.pos);
+    const candidate = greedyStep(cur, enemy.id, pos, cur.player.pos, stats.phases === true);
     if (!candidate || (candidate.x === pos.x && candidate.y === pos.y)) break;
     path.push(candidate);
     pos = candidate;
+  }
+  while (path.length > 0 && isBlocked(cur.board, path[path.length - 1]!.x, path[path.length - 1]!.y)) {
+    path.pop();
   }
   return path;
 }
@@ -744,13 +846,16 @@ function inAttackPosition(cur: CombatState, pos: GridPos, stats: EnemyType): boo
   return stats.attackRange === 1 || losClear(cur.board, pos, cur.player.pos);
 }
 
-function greedyStep(cur: CombatState, selfId: string, from: GridPos, playerPos: GridPos): GridPos | null {
+function greedyStep(cur: CombatState, selfId: string, from: GridPos, playerPos: GridPos, phaseWalls: boolean): GridPos | null {
   let best: GridPos = { ...from };
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (dx === 0 && dy === 0) continue;
       const q = { x: from.x + dx, y: from.y + dy };
-      if (isBlocked(cur.board, q.x, q.y) || isOccupied(cur, q, selfId)) continue;
+      const passable = phaseWalls
+        ? cur.board[q.y]?.[q.x] !== undefined
+        : !isBlocked(cur.board, q.x, q.y);
+      if (!passable || isOccupied(cur, q, selfId)) continue;
       best = betterCandidate(best, q, playerPos);
     }
   }
@@ -762,17 +867,17 @@ function betterCandidate(a: GridPos, b: GridPos, playerPos: GridPos): GridPos {
   const db = chebyshev(b, playerPos);
   if (da !== db) return da < db ? a : b;
   if (a.y !== b.y) return a.y < b.y ? a : b;
-  return a.x < b.x ? a: b;1
+  return a.x < b.x ? a : b;
 }
 
 export function threatFor(state: CombatState, enemy: Fighter): Set<string> {
   const stats = enemyStats(enemy.typeId);
   const moveRange = state.stasisNext ? Math.max(1, stats.moveRange - 1) : stats.moveRange;
   const occupied = [state.player, ...state.enemies.filter((e) => e.id !== enemy.id)]
-  .filter((f) => f.hp >0)
-  .map((f) => f.pos);
+    .filter((f) => f.hp > 0)
+    .map((f) => f.pos);
   const threat = new Set<string>();
-  for (const source of reach(state.board, enemy.pos, stats.moveRange, occupied)) {
+  for (const source of reach(state.board, enemy.pos, moveRange, occupied, stats.phases === true)) {
     for (let dy = -stats.attackRange; dy <= stats.attackRange; dy++) {
       for (let dx = -stats.attackRange; dx <= stats.attackRange; dx++) {
         const tile = { x: source.x + dx, y: source.y + dy };
@@ -785,10 +890,16 @@ export function threatFor(state: CombatState, enemy: Fighter): Set<string> {
   return threat;
 }
 
-export function computeAllThreat(state: CombatState): Set<string> {
-  const threat = new Set<string>();
+export function computeThreatCounts(state: CombatState): Map<string, number> {
+  const counts = new Map<string, number>();
   for (const enemy of state.enemies) {
-    for (const key of threatFor(state, enemy)) threat.add(key);
+    for (const key of threatFor(state, enemy)) {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
   }
-  return threat;
+  return counts;
+}
+
+export function computeAllThreat(state: CombatState): Set<string> {
+  return new Set(computeThreatCounts(state).keys());
 }
