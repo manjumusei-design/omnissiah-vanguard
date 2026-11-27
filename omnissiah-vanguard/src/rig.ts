@@ -375,14 +375,14 @@ const WOBBLE_RADIANS = (2 * Math.PI) / 180;
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined'
-    && typeof window.matchMedia == 'function'
+    && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export interface Gait {
-  bobPx: number,
+  bobPx: number; 
   wobbleRad: number;
-  legFrame: 0 | 1;
+  legFrame: 0 | 1; 
 }
 
 export function gaitOffset(phase: number, moving: boolean, reducedMotion: boolean): Gait {
@@ -583,9 +583,34 @@ export function drawEnemy(
   ctx.globalAlpha = 1;
 }
 
+const spriteTopRows = new Map<EnemyTypeId, number>();
+
+export function enemySpriteTopRow(typeId: EnemyTypeId): number {
+  const cached = spriteTopRows.get(typeId);
+  if (cached !== undefined) return cached;
+  try {
+    const scratch = makeCanvas(() => {});
+    const sctx = scratch.getContext('2d');
+    if (!sctx) throw new Error('2D context unavailable');
+    sctx.drawImage(enemySprite(typeId), 0, 0, PART_SIZE, PART_SIZE);
+    const pixels = sctx.getImageData(0, 0, PART_SIZE, PART_SIZE).data;
+    for (let y = 0; y < PART_SIZE; y++) {
+      for (let x = 0; x < PART_SIZE; x++) {
+        if (pixels[(y * PART_SIZE + x) * 4 + 3]! > 0) {
+          spriteTopRows.set(typeId, y);
+          return y;
+        }
+      }
+    }
+  } catch {
+  }
+  spriteTopRows.set(typeId, PART_SIZE - 1);
+  return PART_SIZE - 1;
+}
+
 export const TURRET_SCALE = 1.6;
 
-export function enemyHitRect{
+export function enemyHitRect(
   typeId: EnemyTypeId,
   footX: number,
   footY: number,
@@ -658,7 +683,7 @@ function drawSilhouetteOverlay(
   ctx.globalAlpha = alpha;
   if (flip) {
     ctx.drawImage(flashScratch, left + width, top, -width, height);
-  } else {
+  } else { 
     ctx.drawImage(flashScratch, left, top, width, height);
   }
   ctx.globalAlpha = 1;
