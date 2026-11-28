@@ -1,6 +1,7 @@
 import { isBlocked, type TileKind } from './board';
 import { CARDS, type CardDef, type CardEffect } from './cards';
 import { ENEMY_TYPES, type EnemyTypeId, type EnemyType } from './enemies';
+import { hasRelicHook } from './relics';
 import type { GridPos } from './projection';
 import { tileKey } from './threat';
 
@@ -16,6 +17,8 @@ export interface Fighter {
   facing: Facing;
   armor: number;
   statuses: StatusId[];
+  elite?: boolean;
+  reanimated?: boolean;
 }
 
 export interface Turret {
@@ -38,6 +41,8 @@ export interface CombatState {
   scannedTurns: number;
   stasisNext: boolean;
   nextUnitId: number;
+  relics: string[];
+  firstRiteUsed: boolean;
 }
 
 export type CombatEvent =
@@ -49,6 +54,7 @@ export type CombatEvent =
   | { type: 'summon'; unitId: string; pos: GridPos }
   | { type: 'spawn'; typeId: EnemyTypeId; unitId: string; pos: GridPos }
   | { type: 'push'; unitId: string; from: GridPos; to: GridPos }
+  | { type: 'reassemble'; unitId: string; pos: GridPos; hp: number }
   | { type: 'turnEnd'; turn: CombatState['turn'] };
 
 export const MOVE_RANGE = 3;
@@ -65,6 +71,12 @@ export const TURRET_DAMAGE = 2;
 
 const REAR_MULTIPLIER = 1.5;
 const CORRUPTED_DAMAGE = 2;
+const ELITE_HP_MULTIPLIER = 1.5;
+const ELITE_DAMAGE_BONUS = 1;
+const REANIMATE_CHANCE = 0.5;
+const REANIMATE_MIN_HP = 3;
+const KILL_HEAL = 2;
+const REAPABLE_TYPES: ReadonlySet<string> = new Set(['warrior', 'immortal']);
 
 const FACING_DELTAS: ReadonlyArray<readonly [number, number]> = [
   [0, 1], [1, 0], [0, -1], [-1, 0],
@@ -90,10 +102,10 @@ export function facingFromDelta(dx: number, dy: number): Facing {
 
 export function isRear(attackerPos: GridPos, target: Fighter): boolean {
   switch (target.facing) {
-    case 0: return attackerPos.y > target.pos.y;
-    case 1: return attackerPos.x > target.pos.x;
-    case 2: return attackerPos.y < target.pos.y;
-    case 3: return attackerPos.x < target.pos.x;
+    case 0: return attackerPos.y < target.pos.y;
+    case 1: return attackerPos.x < target.pos.x;
+    case 2: return attackerPos.y > target.pos.y;
+    case 3: return attackerPos.x > target.pos.x;
   }
 }
 
@@ -156,43 +168,71 @@ export function reach(
 export function createCombat(
   board: TileKind[][],
   playerPos: GridPos,
-  enemyPlacements: { typeId: EnemyTypeId; pos: GridPos }[],
+  enemyPlacements: { typeId: EnemyTypeId; pos: GridPos; elite?: boolean; facing?: Facing }[],
   deck: string[],
+  relics: string[] = [],
 ): CombatState {
-  const player: Fighter = {
-    id: 'player',
-    typeId: 'techpriest',
-    pos: { ...playerPos },
-    hp: PLAYER_MAX_HP,
-    facing: 0,
-    armor: 0,
-    statuses: [],
-  };
-  const enemies: Fighter[] = enemyPlacements.map((placement, i) => ({
-    id: `e${i + 1}`,
-    typeId: placement.typeId,
-    pos: { ...placement.pos },
-    hp: ENEMY_TYPES[placement.typeId].maxHp,
-    facing: 2,
-    armor: 0,
-    statuses: [],
-  }));
-  return {
+  const state: CombatState = {
     board,
     sanctified: [],
-    player,
-    enemies,
+    player: {
+      id: 'player',
+      typeId: 'techpriest',
+      pos: { ...playerPos },
+      hp: 0,
+      facing: 0,
+      armor: 0,
+      statuses: [],
+      elite: false,
+      reanimated: false,
+    },
+    enemies: enemyPlacements.map((placement, i) => ({
+      id: `e${i + 1}`,
+      typeId: placement.typeId,
+      pos: { ...placement.pos },
+      hp: enemyMaxHp(placement.typeId, placement.elite === true),
+      facing: placement.facing ?? 2,
+      armor: 0,
+      statuses: [],
+      elite: placement.elite === true,
+      reanimated: false,
+    })),
     turrets: [],
     turn: 'player',
     turnCount: 1,
-    energy: ENERGY_PER_TURN,
+    energy: 0,
     deck: [...deck],
     hand: [],
     discard: [],
     scannedTurns: 0,
     stasisNext: false,
-    nextUnitId: enemies.length + 1,
+    nextUnitId: enemyPlacements.length + 1,
+    relics: [...relics],
+    firstRiteUsed: false,
   };
+  state.player.hp = playerMaxHp(state);
+  state.energy = energyPerTurn(state);
+  return state;
+}
+
+export function energyPerturn(state: CombatState): number {
+  return ENERGY_PER_TURN + (hasRelicHook(state.relics, 'maxEnergy+1') ? 1: 0);
+}
+
+export function handSize(state: CombatState): number {
+  return ENERGY_PER_TURN + (hasRelicHook(state.relics, 'handSize+1') ? 1 : 0);
+}
+
+export function playerMaxHp(state: CombatState): number {
+  return PLAYER_MAX_HP + (hasRelicHook(state.relics, 'maxHp+3') ? 3 : 0);
+}
+
+export function enemyMaxHp(typeId: EnemyTypeId, elite: boolean): number {
+  return elite ? Math.ceil(ENEMY_TYPES[typeId].maxHp * ELITE_HP_MULTIPLIER) : ENEMY_TYPES[typeId].maxHp;
+}
+
+export function fighterName(f: Fighter): string {
+  return (f.elite === true ? 'Elite ' : '') + ENEMY_TYPES[f.typeId as EnemyTypeId].name;
 }
 
 function cloneFighter(fighter: Fighter): Fighter {
@@ -232,7 +272,9 @@ function tileAt(board: TileKind[][], pos: GridPos): TileKind | undefined {
 }
 
 export function castRange(state: CombatState, range: number): number {
-  return range + (tileAt(state.board, state.player.pos) === 'raised' ? RAISED_RANGE_BONUS : 0);
+  return range
+    + (tileAt(state.board, state.player.pos) === 'raised' ? RAISED_RANGE_BONUS : 0)
+    + (hasRelicHook(state.relics, 'castRange+1') ? 1 : 0);
 }
 
 function enemyStats(typeId: Fighter['typeId']): EnemyType {
@@ -309,7 +351,7 @@ function drawOne(state: CombatState, rng: () => number): boolean {
 
 export function drawCards(state: CombatState, rng: () => number): CombatState {
   const next = cloneState(state);
-  while (next.hand.length < HAND_SIZE && drawOne(next, rng)) {
+  while (next.hand.length < handSize(next) && drawOne(next, rng)) {
   }
   return next;
 }
@@ -324,7 +366,7 @@ export function castRite(
   if (state.turn !== 'player') return { state, events: [] };
   if (!state.hand.includes(cardId)) return { state, events: [] };
   const card = CARDS.find((c) => c.id === cardId);
-  if (!card || state.energy < card.cost) return { state, events: [] };
+  if (!card || state.energy < riteCost(state, card)) return { state, events: [] };
 
   const applied = applyEffect(state, card, targetUnitId, targetTile, rng);
   if (!applied) return { state, events: [] };
@@ -335,7 +377,8 @@ export function castRite(
     next.hand.splice(handIndex, 1);
     next.discard.push(cardId);
   }
-  next.energy -= card.cost;
+  next.energy -= riteCost(next, card);
+  if (card.kind === 'Rite') next.firstRiteUsed = true;
   if (card.hpCost) {
     next.player.hp = Math.max(0, next.player.hp - card.hpCost);
     applied.events.push({
@@ -347,6 +390,15 @@ export function castRite(
     if (next.player.hp === 0) next.turn = 'lost';
   }
   return { state: next, events: applied.events };
+}
+
+function riteCost(state: CombatState, card: CardDef): number {
+  const discount = card.kind === 'Rite'
+    && !state.firstRiteUsed
+    && hasRelicHook(state.relics, 'firstRiteDiscount1')
+    ? 1
+    : 0;
+  return Math.max(0, card.cost - discount);
 }
 
 function applyEffect(
@@ -361,7 +413,7 @@ function applyEffect(
     case 'damage': return applyDamageEffect(state, effect, targetUnitId, rng);
     case 'heal': {
       const next = cloneState(state);
-      next.player.hp = Math.min(PLAYER_MAX_HP, next.player.hp + effect.amount);
+      next.player.hp = Math.min(playerMaxHp(next), next.player.hp + effect.amount);
       return { state: next, events: [] };
     }
     case 'armor': {
@@ -572,15 +624,18 @@ export function resolveAttack(
     }
   }
 
-  const rear = isRear(attackerRef.pos, actualTarget);
+ const rear = isRear(attackerRef.pos, actualTarget);
   let damage = Math.floor(base * (rear ? REAR_MULTIPLIER : 1));
   if (
     attackerRef.id === 'player'
     && next.sanctified.includes(tileKey(attackerRef.pos.x, attackerRef.pos.y))
   ) {
-    damage += SANCTIFIED_BONUS;
+    damage += SANCTIFIED_BONUS + (hasRelicHook(next.relics, 'formulaBonus+1') ? 1 : 0);
   }
-  const wound = applyWound(next, actualTarget, damage, opts.ignoreArmor ?? false);
+  const wound = applyWound(next, actualTarget, damage, opts.ignoreArmor ?? false, rng);
+  if (wound.killed && attackerRef.id === 'player' && hasRelicHook(next.relics, 'killHeal2')) {
+    next.player.hp = Math.min(playerMaxHp(next), next.player.hp + KILL_HEAL);
+  }
   if (next.enemies.length === 0) {
     next.turn = 'won';
   }
@@ -601,17 +656,33 @@ function applyWound(
   target: Fighter,
   damage: number,
   ignoreArmor: boolean,
+  rng: () => number = Math.random,
 ): { killed: boolean; events: CombatEvent[] } {
   const absorbed = ignoreArmor ? 0 : Math.min(target.armor, damage);
   target.armor -= absorbed;
   target.hp = Math.max(0, target.hp - (damage - absorbed));
   const events: CombatEvent[] = [];
   const killed = target.hp === 0;
-  if (killed && target.id !== 'player') reapEnemy(state, target, events);
+  if (killed && target.id !== 'player') reapEnemy(state, target, events, rng);
   return { killed, events };
 }
 
 function reapEnemy(state: CombatState, dead: Fighter, events: CombatEvent[]): void {
+  if (
+    REAPABLE_TYPES.has(dead.typeId)
+    && dead.reanimated ! == true
+    && rng () < REANIMATE_CHANCE
+  ) {
+    const ref = state.enemies.find ((e) => e.id === dead.id) !;
+    ref.reanimated = true;
+    ref.statuses = [];
+    ref.hp = Math.max(
+      REANIMATE_MIN_HP,
+      Math.floor(enemyMaxHp(ref.typeId as EnemyTypeId, ref.elite === true) / 2),
+    );
+    events.push({ type: 'reassemble', unitId: ref.id, pos: { ...ref.pos }, hp: ref.hp });
+    return;
+  }
   state.enemies = state.enemies.filter((e) => e.id !== dead.id);
   if (dead.typeId === 'scarab') fissionScarab(state, dead, events);
 }
@@ -626,6 +697,9 @@ function fissionScarab(state: CombatState, dead: Fighter, events: CombatEvent[])
     }
   }
   free.sort((a, b) => a.y - b.y || a.x - b.x);
+  const fragmentHp = hasRelicHook(state.relics, 'fragmentHp1')
+    ? 1
+    : ENEMY_TYPES['scarab-half'].maxHp;
   for (const tile of free.slice(0, 2)) {
     const unitId = `e${state.nextUnitId}`;
     state.nextUnitId += 1;
