@@ -161,3 +161,239 @@ export function applyUpgrade<T extends Upgradable>(run: T, cardId: string, kind:
   if (kind === 'tune') next.tunesUsed = (run.tunesUsed ?? 0) + 1;
   return next;
 }
+
+export function tunesLeft(run: Upgradable): number {
+  return tuneSlotBudget(run) - (run.tunesUsed ?? 0);
+}
+
+export function isTuned(upgrades: UpgradeMap, cardId: string): boolean {
+  return upgrades[cardId] === 'tune';
+}
+
+export function upgradeBonus(upgrades: UpgradeMap, cardId: string): number {
+  return upgrades[cardId] === 'sanctify' ? sanctifyBonus(cardId) : 0;
+}
+
+export function effectiveCost(card: CardDef, run: Upgradable): number {
+  return isTuned(run.upgrades, card.id) ? Math.max(0, card.cost - 1) : card.cost;
+}
+
+export function boostedEffect(effect: CardEffect, bonus: number): CardEffect {
+  if (bonus === 0) return effect;
+  switch (effect.kind) {
+    case 'damage':
+    case 'heal':
+    case 'armor':
+    case 'energy':
+    case 'draw':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'scan':
+    case 'stasis':
+      return { ...effect, turns: effect.turns + bonus };
+    case 'sanctify':
+      return { ...effect, range: effect.range + bonus };
+    case 'pull':
+    case 'moveStep':
+      return { ...effect, distance: effect.distance + bonus };
+    case 'summonTurret':
+      return { ...effect, damage: effect.damage + bonus };
+    case 'summonCantor':
+      return { ...effect, heal: effect.heal + bonus };
+    case 'turretConqueror':
+      return { ...effect, bonus: effect.bonus + bonus };
+    case 'turretVerdict':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'timedHazard':
+      return { ...effect, damage: effect.damage + bonus };
+    case 'weaken':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'implode':
+      return { ...effect, damage: effect.damage + bonus };
+    case 'moveBonus':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'veil':
+      return { ...effect, hits: effect.hits + bonus };
+    case 'gravWell':
+      return { ...effect, turns: effect.turns + bonus };
+    case 'charge':
+      return { ...effect, damage: effect.damage + bonus };
+    case 'armorHeal':
+      return { ...effect, armor: effect.armor + bonus };
+    case 'entropicApply':
+      return { ...effect, stacks: effect.stacks + bonus };
+    case 'entropicWave':
+      return { ...effect, stacks: effect.stacks + bonus };
+    case 'entropicDetonate':
+      return { ...effect, damage: effect.damage + bonus };
+    case 'firewall':
+      return { ...effect, perStack: effect.perStack + bonus };
+    case 'sanctifiedStrike':
+      return { ...effect, per: effect.per + bonus };
+    case 'ventArmor':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'stance':
+    case 'overwatch':
+    case 'brand':
+    case 'overclock':
+    case 'suppressRepair':
+    case 'bless':
+    case 'momentumDenial':
+    case 'debtLedger':
+    case 'turretProtector':
+      return effect;
+    case 'shieldBreak':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'phaseLock':
+    case 'gasFilter':
+    case 'waaghDampen':
+      return { ...effect, turns: effect.turns + bonus };
+    case 'corruptionConversion':
+    case 'choirCounterSong':
+      return { ...effect, perStack: effect.perStack + bonus };
+    case 'gainParts':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'cleanseSelf':
+      return { ...effect, stacks: effect.stacks + bonus };
+    case 'turretBattery':
+      return { ...effect, bonus: effect.bonus + bonus };
+    case 'canticleStrike':
+    case 'canticleWard':
+    case 'raiseChoir':
+      return { ...effect, amount: effect.amount + bonus };
+    case 'canticleSanctify':
+      return { ...effect, range: effect.range + bonus };
+  }
+}
+
+export function CardEffects(card: CardDef): CardEffect[] {
+  const halves = parseFusedId(card.id) ?? (card as Partial<FusedCardDef>).fusedFrom ?? null;
+  if (!halves) {
+    return card.second ? [card.effect, card.second] : [card.effect];
+  }
+  const resolved = halves.map((id) => CARDS_BY_ID.get(id));
+  if (resolved.some((half) => half === undefined)) return [card.effect];
+  return resolved.flatMap((half) => cardEffects(half!));
+}
+
+export type TargetNeed = 'none' | 'unit' | 'tile';
+
+export function effectTargetNeed(effect: CardEffect): TargetNeed {
+  switch (effect.kind) {
+    case 'damage':
+      return effect.shape === 'single' ? 'unit' : 'none';
+    case 'pull':
+    case 'weaken':
+    case 'timedHazard':
+    case 'charge':
+    case 'entropicApply':
+    case 'entropicDetonate':
+    case 'sanctifiedStrike':
+    case 'brand':
+    case 'suppressRepair':
+    case 'shieldBreak':
+    case 'phaseLock':
+    case 'waaghDampen':
+    case 'momentumDenial':
+    case 'canticleStrike':
+    case 'turretVerdict':
+      return 'unit';
+    case 'sanctify':
+      return effect.shape === 'tile' ? 'tile' : 'none';
+    case 'canticleSanctify':
+      return 'tile';
+    case 'summonTurret':
+    case 'summonCantor':
+    case 'gravWell':
+    case 'moveStep':
+      return 'tile';
+    default:
+      return 'none';
+  }
+}
+
+export function effectTIleNeeds(effect: CardEffect): number {
+  if (effect.kind === 'sanctify') return effect.shape === 'tile' ? effect.count ?? 1: 0;
+  if (effect.kind === 'summonTurret') return effect.count ?? 1;
+  return effectTargetNeed(effect) === 'tile' ? 1: 0;
+}
+
+export type CastStageNeed = 'unit' | 'tile';
+
+export function cardTargetStages(card: CardDef): CastStageNeed[] {
+  return cardEffects(card).flatMap((effect) => {
+    const need = effectTargetNeed(effect);
+    if (need === 'none') return [];
+    if (need === 'tile') return Array(effectTileNeeds(effect)).fill('tile') as CastStageNeed[];
+    return [need];
+  });
+}
+
+export function boostedCardEffects(card: CardDef, bonus: number): CardEffect[] {
+  return cardEffects(card).map((effect) => boostedEffect(effect, bonus));
+}
+
+export interface UpgradedCardView {
+  cost: number;
+  sanctified: boolean;
+  tuned: boolean;
+  bonusLabel: string | null;
+}
+
+const BONUS_UNITS: Record<CardEffect['kind'], string | null> = {
+  damage: 'DAMAGE',
+  heal: 'HEALING',
+  armor: 'ARMOR',
+  energy: 'ENERGY',
+  draw: 'CARD',
+  scan: 'SCAN TURN',
+  sanctify: 'RANGE',
+  summonTurret: 'TURRET DAMAGE',
+  pull: 'PULL DISTANCE',
+  stasis: 'TURN',
+  moveStep: 'STEP',
+  timedHazard: 'DAMAGE',
+  weaken: 'WEAKEN',
+  implode: 'DAMAGE',
+  moveBonus: 'MOVE',
+  veil: 'MIRRORED HIT',
+  gravWell: 'TURN',
+  charge: 'DAMAGE',
+  armorHeal: 'ARMOR',
+  entropicApply: 'STACK',
+  entropicWave: 'STACK',
+  entropicDetonate: 'DAMAGE',
+  firewall: 'DAMAGE PER STACK',
+  brand: null,
+  sanctifiedStrike: 'DAMAGE',
+  ventArmor: 'ARMOR',
+  overclock: null,
+  suppressRepair: null,
+  stance: null,
+  overwatch: null,
+  bless: null,
+  shieldBreak: 'DAMAGE',
+  phaseLock: 'TURN',
+  gasFilter: 'TURN',
+  waaghDampen: 'TURN',
+  momentumDenial: null,
+  corruptionConversion: 'DAMAGE PER STACK',
+  choirCounterSong: 'DAMAGE PER STACK',
+  gainParts: 'PART',
+  debtLedger: null,
+  cleanseSelf: 'STACK',
+  turretBattery: 'DAMAGE',
+  turretConqueror: 'DAMAGE',
+  turretProtector: null,
+  summonCantor: 'HEALING',
+  turretVerdict: 'DAMAGE',
+  canticleStrike: 'DAMAGE',
+  canticleWard: 'ARMOR',
+  canticleSanctify: 'RANGE',
+  raiseChoir: 'RISE',
+};
+
+export function effectBonusLabel(effect: CardEffect, bonus: number): string | null {
+  const unit = BONUS_UNITS[effect.kind];
+  return unit === null ? null : `+${bonus} ${unit}`;
+}
+
