@@ -215,12 +215,12 @@ export function createCombat(
   return state;
 }
 
-export function energyPerturn(state: CombatState): number {
-  return ENERGY_PER_TURN + (hasRelicHook(state.relics, 'maxEnergy+1') ? 1: 0);
+export function energyPerTurn(state: CombatState): number {
+  return ENERGY_PER_TURN + (hasRelicHook(state.relics, 'maxEnergy+1') ? 1 : 0);
 }
 
 export function handSize(state: CombatState): number {
-  return ENERGY_PER_TURN + (hasRelicHook(state.relics, 'handSize+1') ? 1 : 0);
+  return HAND_SIZE + (hasRelicHook(state.relics, 'handSize+1') ? 1 : 0);
 }
 
 export function playerMaxHp(state: CombatState): number {
@@ -624,7 +624,7 @@ export function resolveAttack(
     }
   }
 
- const rear = isRear(attackerRef.pos, actualTarget);
+  const rear = isRear(attackerRef.pos, actualTarget);
   let damage = Math.floor(base * (rear ? REAR_MULTIPLIER : 1));
   if (
     attackerRef.id === 'player'
@@ -667,13 +667,13 @@ function applyWound(
   return { killed, events };
 }
 
-function reapEnemy(state: CombatState, dead: Fighter, events: CombatEvent[]): void {
+function reapEnemy(state: CombatState, dead: Fighter, events: CombatEvent[], rng: () => number): void {
   if (
     REAPABLE_TYPES.has(dead.typeId)
-    && dead.reanimated ! == true
-    && rng () < REANIMATE_CHANCE
+    && dead.reanimated !== true
+    && rng() < REANIMATE_CHANCE
   ) {
-    const ref = state.enemies.find ((e) => e.id === dead.id) !;
+    const ref = state.enemies.find((e) => e.id === dead.id)!;
     ref.reanimated = true;
     ref.statuses = [];
     ref.hp = Math.max(
@@ -707,7 +707,7 @@ function fissionScarab(state: CombatState, dead: Fighter, events: CombatEvent[])
       id: unitId,
       typeId: 'scarab-half',
       pos: { ...tile },
-      hp: ENEMY_TYPES['scarab-half'].maxHp,
+      hp: fragmentHp,
       facing: facingFromDelta(state.player.pos.x - tile.x, state.player.pos.y - tile.y),
       armor: 0,
       statuses: [],
@@ -734,7 +734,7 @@ function dominantStep(dx: number, dy: number): GridPos {
 }
 
 function reapPush(state: CombatState, attacker: Fighter): CombatEvent[] {
-  if (state.player.hp <= 0) return [];
+  if (state.player.hp <= 0 || hasRelicHook(state.relics, 'pushImmune')) return [];
   const step = dominantStep(
     state.player.pos.x - attacker.pos.x,
     state.player.pos.y - attacker.pos.y,
@@ -775,7 +775,10 @@ function fartherCandidate(a: GridPos, b: GridPos, playerPos: GridPos): GridPos {
   return a.x < b.x ? a : b;
 }
 
-export function endPlayerTurn(state: CombatState): { state: CombatState; events: CombatEvent[] } {
+export function endPlayerTurn(
+  state: CombatState,
+  rng: () => number = Math.random,
+): { state: CombatState; events: CombatEvent[] } {
   if (state.turn !== 'player') return { state, events: [] };
   const next = cloneState(state);
   next.turn = 'enemy';
@@ -791,7 +794,7 @@ export function endPlayerTurn(state: CombatState): { state: CombatState; events:
     if (fighter.statuses.includes('corrupted')) {
       fighter.hp = Math.max(0, fighter.hp - CORRUPTED_DAMAGE);
       events.push({ type: 'damage', unitId: fighter.id, amount: CORRUPTED_DAMAGE, killed: fighter.hp === 0 });
-      if (fighter.hp === 0 && fighter.id !== 'player') reapEnemy(next, fighter, events);
+      if (fighter.hp === 0 && fighter.id !== 'player') reapEnemy(next, fighter, events, rng);
     }
   }
   if (next.player.hp <= 0) {
@@ -820,7 +823,8 @@ export function enemyTurn(
     }
     const plan = planEnemy(cur, enemy, stasis);
     if (plan.attackTarget) {
-      const result = resolveAttack(cur, enemy, cur.player, enemyStats(enemy.typeId).attackDamage, rng);
+      const damage = enemyStats(enemy.typeId).attackDamage + (enemy.elite === true ? ELITE_DAMAGE_BONUS : 0);
+      const result = resolveAttack(cur, enemy, cur.player, damage, rng);
       cur = result.state;
       events.push(...result.events);
       if (enemy.typeId === 'warrior') events.push(...reapPush(cur, enemy));
@@ -835,7 +839,7 @@ export function enemyTurn(
       if (tileAt(cur.board, enemy.pos) === 'hazard') {
         enemy.hp = Math.max(0, enemy.hp - HAZARD_DAMAGE);
         events.push({ type: 'damage', unitId: enemy.id, amount: HAZARD_DAMAGE, killed: enemy.hp === 0 });
-        if (enemy.hp === 0) reapEnemy(cur, enemy, events);
+        if (enemy.hp === 0) reapEnemy(cur, enemy, events, rng);
       }
     }
     if (cur.player.hp <= 0 || cur.enemies.length === 0) break;
@@ -847,7 +851,10 @@ export function enemyTurn(
       if (!target) continue;
       const next = cloneState(cur);
       const victim = next.enemies.find((e) => e.id === target.id)!;
-      const wound = applyWound(next, victim, TURRET_DAMAGE, false);
+      const wound = applyWound(next, victim, TURRET_DAMAGE, false, rng);
+      if (wound.killed && hasRelicHook(next.relics, 'killHeal2')) {
+        next.player.hp = Math.min(playerMaxHp(next), next.player.hp + KILL_HEAL);
+      }
       events.push({
         type: 'attack',
         attackerId: turret.id,
@@ -869,8 +876,10 @@ export function enemyTurn(
   } else {
     cur.turn = 'player';
     cur.turnCount += 1;
-    cur.energy = ENERGY_PER_TURN;
+    cur.energy = energyPerTurn(cur);
     cur.player.armor = 0;
+    if (hasRelicHook(cur.relics, 'armorPerTurn+1')) cur.player.armor = 1;
+    cur.firstRiteUsed = false;
     cur.scannedTurns = Math.max(0, cur.scannedTurns - 1);
   }
   return { state: cur, events };
