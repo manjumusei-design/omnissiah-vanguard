@@ -397,3 +397,34 @@ export function effectBonusLabel(effect: CardEffect, bonus: number): string | nu
   return unit === null ? null : `+${bonus} ${unit}`;
 }
 
+export function cardBonusLabel(card: CardDef, bonus: number): string | null {
+  const labels = [...new Set(cardEffects(card)
+    .map((effect) => effectBonusLabel(effect, bonus))
+    .filter((label) => label !== null))];
+  return labels.length === 0 ? null : labels.join(' - ');
+}
+
+export function upgradedCardView(card: CardDef, run: Upgradable): UpgradedCardView {
+  const bonus = upgradeBonus(run.upgrades, card.id);
+  return {
+    cost: effectiveCost(card, run),
+    sanctified: bonus > 0,
+    tuned: isTuned(run.upgrades, card.id),
+    bonusLabel: bonus > 0 ? cardBonusLabel(card, bonus) : null,
+  };
+}
+
+export type UpgradeRefusal = 'already-upgraded' | 'no-tune-slots' | 'no-bless-number';
+
+export interface UpgradePreview {
+  cardId: string;
+  name: string;
+  costBefore: number;
+  bonusLabel: string | null;
+  allowed: boolean;
+  refusal: UpgradeRefusal | null;
+}
+
+
+
+
