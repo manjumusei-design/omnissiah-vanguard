@@ -422,3 +422,92 @@ function fitCardText(el: HTMLElement): void {
   }
 }
 
+export function refitHandCards(): void {
+  const host = document.getElementById('hand');
+  if (!host) return;
+  for (const card of host.querySelectorAll<HTMLElement>('.card')) {
+    const name = card.querySelector<HTMLElement>('.name');
+    const kind = card.querySelector<HTMLElement>('.kind');
+    const blurb = card.querySelector<HTMLElement>('.blurb');
+    if (name) name.style.fontSize = '';
+    if (kind) {
+      kind.style.letterSpacing = '';
+      kind.style.fontSize = '';
+      const doctrine = kind.querySelector<HTMLElement>('.doctrine');
+      if (doctrine) doctrine.style.display = '';
+    }
+    if (blurb) {
+      blurb.style.fontSize = '';
+      blurb.style.lineHeight = '';
+    }
+    fitCardText(card);
+  }
+}
+
+interface TipInfo {
+  name: string;
+  cost: string | null;
+  kind: string;
+  blurb: string;
+  gesture: string | null;
+}
+
+function cardTip(card: CardDef, kindLabel: string, doctrineTag: string | null, upgrade: UpgradedCardView | null, combo = false, price: number | null = null): TipInfo {
+  const cost = price ?   comboCost(upgrade ? upgrade.cost : card.cost, combo);
+  const tags = [
+    upgrade?.sanctified ? 'SANCTIFIED' : null,
+    upgrade?.tuned ? 'TUNED' : null,
+    combo ? 'COMBO' : null,
+    doctrineTag,
+  ].filter((tag) => tag !== null);
+  return {
+    name: card.name,  
+    cost: `${cost}${card.hpCost ? ` +${card.hpCost} HP` : ''}`,
+    kind: tags.length > 0 ? `${kindLabel} - ${tags.join(' - ')}` : kindLabel,
+    blurb: upgrade?.bonusLabel ? `${card.blurb} (${upgrade.bonusLabel.toLowerCase()})` : card.blurb,
+    gesture: isSelfCast(card) ? 'DOUBLE-CLICK TO SELF-CAST' : null,
+  };
+}
+
+function relicTip(relic: RelicDef): TipInfo {
+  return { name: relic.name, cost: null, kind: 'RELIC', blurb: relic.blurb, gesture: null };
+}
+
+function tipMarkup(info: TipInfo): string {
+  return (
+    `<span class="tip-name">${info.name}</span>` +
+    (info.cost !== null ? `<span class="tip-cost">${info.cost}</span>` : '') +
+    `<span class="tip-kind">${info.kind}</span>` +
+    (info.gesture === null ? '' : `<span class="tip-gesture">${info.gesture}</span>`) +
+    `<p class="tip-blurb">${wrapKeywords(info.blurb)}</p>`
+  );
+}
+
+export function handCardClass(
+  upgrade: UpgradedCardView,
+  slot: number,
+  selectedSlot: number | null,
+  energy: number,
+  combo = false,
+  locked = false,
+  stagedSlot: number | null = null,
+  price: number | null = null,
+): string {
+  return (
+    'card' +
+    (upgrade.sanctified ? ' sanctified' : '') +
+    (upgrade.tuned ? ' tuned' : '') +
+    (combo ? ' combo' : '') +
+    (slot === selectedSlot ? ' selected' : '') +
+    (slot === stagedSlot ? ' staged' : '') +
+    ((price ?? comboCost(upgrade.cost, combo)) > energy ? ' dead' : '') +
+    (locked ? ' scrambled' : '')
+  );
+}
+
+export function handCardSlotOf(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const card = target.closest<HTMLElement>('.card');
+  if (card === null || card.dataset.slot === undefined) return null;
+  return Number(card.dataset.slot);
+}
