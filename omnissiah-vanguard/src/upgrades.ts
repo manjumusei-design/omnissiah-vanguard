@@ -426,5 +426,47 @@ export interface UpgradePreview {
 }
 
 
+export function upgradePreview(card: CardDef, run: Upgradable, kind: UpgradeKind): UpgradePreview {
+  const costBefore = effectiveCost(card, run);
+  const bonusLabel = kind === 'sanctify' ? cardBonusLabel(card, sanctifyBonus(card.id)) : null;
+  let refusal: UpgradeRefusal | null = null;
+  if (!canUpgrade(run, card.id)) refusal = 'already-upgraded';
+  else if (kind === 'tune' && !hasTuneSlots(run)) refusal = 'no-tune-slots';
+  else if (kind === 'sanctify' && bonusLabel === null) refusal = 'no-bless-number';
+  return {
+    cardId: card.id,
+    name: card.name,
+    costBefore,
+    costAfter: kind === 'tune' ? Math.max(0, costBefore - 1) : costBefore,
+    bonusLabel,
+    allowed: refusal === null,
+    refusal,
+  };
+}
 
+export interface UpgradeEntry {
+  id: string;
+  name: string;
+  count: number;
+  cost: number;
+  sanctified: boolean;
+  tuned: boolean;
+}
+
+export function upgradeEntries(deck: string[], run: Upgradable): UpgradeEntry[] {
+  const counts = new Map< string, number>();
+  for (const id of deck) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return [...counts.entries()].map(([id, count]) => {
+    const def = resolveCard(id, run.fusedCards);
+    if (!def) throw new Error(`unknown card ${id} in deck`);
+    return {
+      id,
+      name: def.name,
+      count,
+      cost: effectiveCost(def, run),
+      sanctified: upgradeBonus(run.upgrades, id) > 0,
+      tuned: isTuned(run.upgrades, id),
+    };
+  });
+}
 
