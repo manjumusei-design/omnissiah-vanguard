@@ -536,3 +536,64 @@ export function handFan(count: number, containerWidth = HAND_DEFAULT_WIDTH_PX): 
   return { gapPx, scale };
 }
 
+export function setHand(
+  cards: CardDef[],
+  energy: number,
+  selectedSlot: number | null,
+  canvas: HTMLCanvasElement,
+  handlers: HandHandlers,
+  upgrades: UpgradeMap = {},
+  comboKinds: readonly string[] = [],
+  lockedCards: readonly string[] = [],
+  stagedSlot: number | null = null,
+  prices: readonly number[] = [],
+): void {
+  const hand = requireElement('hand');
+  hand.textContent = '';
+  watchCardArt(hand);
+  hideTip();
+  const fan = handFan(cards.length, hand.clientWidth || HAND_DEFAULT_WIDTH_PX);
+  hand.style.gap = '0px';
+  const locksLeft = new Map<string, number>();
+  for (const id of lockedCards) locksLeft.set(id, (locksLeft.get(id) ?? 0) + 1);
+  for (let slot = 0; slot < cards.length; slot++) {
+    const card = cards[slot]!;
+    const combo = comboKinds.includes(card.kind);
+    const locked = (locksLeft.get(card.id) ?? 0) > 0;
+    if (locked) locksLeft.set(card.id, locksLeft.get(card.id)! - 1);
+    const price = prices[slot] ?? null;
+    const upgrade = upgradedCardView(card, { upgrades });
+    const el = document.createElement('div');
+    el.className = handCardClass(upgrade, slot, selectedSlot, energy, combo, locked, stagedSlot, price);
+    el.dataset.slot = String(slot);
+    el.innerHTML = cardMarkup(card, cardKindLabel(card), cardDoctrineTag(card), upgrade, combo, locked, price);
+    el.style.setProperty('--doctrine-color', doctrineColor(doctrineOf(card.id)));
+    el.style.marginLeft = slot === 0 ? '' : `${fan.gapPx}px`;
+    el.style.zoom = String(fan.scale);
+    hand.appendChild(el);
+    fitCardText(el);
+    settleCardArt(el);
+    if (!locked) attachCard(el, slot, card.id, canvas, handlers);
+    else el.addEventListener('click', () => handlers.onLockedSelect?.(slot, card.id));
+    attachTip(el, cardTip(card, cardKindLabel(card), cardDoctrineTag(card), upgrade, combo, price));
+  }
+}
+
+export function setHandNote(note: string | null): void {
+  const hand = requireElement('hand');
+  document.getElementById('hand-note')?.remove();
+  if (note === null) return;
+  const el = document.createElement('p');
+  el.id = 'hand-note';
+  el.textContent = note;
+  hand.appendChild(el);
+}
+
+export type RewardChoice =
+  | { kind: 'card'; card: CardDef; doctrine: string | null }
+  | { kind: 'relic'; relic: RelicDef };
+
+export interface RewardHandlers {
+  onTake(cardId: string): void;
+}
+
