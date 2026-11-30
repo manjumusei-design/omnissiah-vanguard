@@ -1,17 +1,58 @@
 import { CARDS, type CardDef, type CardKind } from './cards';
-import { DOCTRINES, type DoctrineId } from './run';
+import type { StanceId } from './combat';
+import { DOCTRINE_DOCS, GLOSSARY, TERRAIN, terrainEntry, type GlossaryEntry, type TerrainEntry } from './codex';
+import { FLOOR_MODIFIERS, type ModifierId } from './modifiers';
+import { wrapKeywords } from './glossary';
+import type { TerrainIdentity } from './dungeon';
+import { RELICS, type RelicDef } from './relics';
+import { CRUSADES, DOCTRINES, doctrineSynergies, FUSION_COST, fusedCost, type CrusadeId, type DoctrineId, type RunSummary } from './run';
+import type { ScoreBreakdown, ScoreComponent } from './score';
+import { parseFusedId } from './upgrades';
+import type { GridPos, ScreenPos } from './projection';
+import { isSelfCast } from './pending';
+import {
+  TUNE_SLOTS_PER_RUN,
+  isFusedId,
+  resolveCard,
+  upgradeBonus,
+  upgradedCardView,
+  upgradeEntries,
+  upgradePreview,
+  tunesLeft,
+  type Upgradable,
+  type UpgradedCardView,
+  type UpgradeKind,
+  type UpgradeMap,
+  type UpgradeRefusal,
+} from './upgrades';
 
 const DRAG_THRESHOLD_PX = 6;
-const INTEGRITY_SEGMENTS = 10;
+const DOUBLE_TAP_MS = 600;
+let lastTapSlot = -1;
+let lastTapCardId = '';
+let lastTapTime = 0;
+
+function registerTap(slot: number, cardId: string): boolean {
+  const now = performance.now();
+  const isDouble = lastTapSlot === slot && lastTapCardId === cardId && now - lastTapTime <= DOUBLE_TAP_MS;
+  lastTapSlot = slot;
+  lastTapCardId = cardId;
+  lastTapTime = now;
+  return isDouble;
+}
+const MSG_FONT_MAX = 11;
+const MSG_FONT_MIN = 8;
 const KIND_ORDER: CardKind[] = ['Rite', 'Benediction', 'Ritual', 'Protocol'];
 const ART_ROOT = '/art/processed/';
 
 export interface HandHandlers {
-  onLift(cardId: string): void;
-  onLand(cardId: string): void;
-  onDrop(cardId: string, canvasX: number, canvasY: number): void;
-  onSelect(cardId: string): void;
-  canBegin?(cardId: string): boolean;
+  onLift(slot: number, cardId: string): void;
+  onLand(slot: number, cardId: string): void;
+  onDrop(slot: number, cardId: string, canvasX: number, canvasY: number): void;
+  onSelect(slot: number, cardId: string): void;
+  onSelfCast(slot: number, cardId: string): void;
+  onLockedSelect?(slot: number, cardId: string): void;
+  canBegin?(slot: number, cardId: string): boolean;
 }
 
 export function energyLabel(current: number, max: number): string {
@@ -30,14 +71,20 @@ export function energyPips(current: number, max: number): EnergyPips {
   return { lit, dimmed: max - lit, bonus: Math.max(0, current - max) };
 }
 
-export function integritySegments(hp: number, max: number): number {
-  if (max <= 0) return 0;
-  const filled = Math.ceil((hp / max) * INTEGRITY_SEGMENTS);
-  return Math.max(0, Math.min(INTEGRITY_SEGMENTS, filled));
+export const REJECTED_TILE_CAP = 8;
+
+export interface RejectedTile {
+  pos: GridPos;
+  age: number;
 }
 
-export function armorLabel(armor: number): string {
-  return armor > 0 ? `+${armor}` : '';
+export function pushRejectedTile(list: RejectedTile[], pos: GridPos): RejectedTile[] {
+  const sameTile = (t: RejectedTile) => t.pos.x === pos.x && t.pos.y === pos.y;
+  if (list.some(sameTile)) {
+    return list.map((t) => (sameTile(t) ? { pos: { ...pos }, age: 1 } : t));
+  }
+  const next = [...list, { pos: { ...pos }, age: 1 }];
+  return next.length > REJECTED_TILE_CAP ? next.slice(next.length - REJECTED_TILE_CAP) : next;
 }
 
 export function doctrineOf(cardId: string): DoctrineId | null {
@@ -49,6 +96,12 @@ const DOCTRINE_COLOR_VARS: Record<DoctrineId, string> = {
   'lash-dancer': 'var(--rust)',
   warden: 'var(--tomb-teal)',
   skirmisher: 'var(--signal-green)',
+  litanist: 'var(--bone)',
+  'entropy-weaver': 'var(--deep-red)',
+  purgation: 'var(--deep-red)',
+  transcendent: 'var(--brass)',
+  cantor: 'var(--pale-green)',
+  datasmith: 'var(--steel-light)',
 };
 
 export function doctrineColor(doctrine: DoctrineId | null): string {
@@ -56,7 +109,11 @@ export function doctrineColor(doctrine: DoctrineId | null): string {
 }
 
 export function cardKindLabel(card: CardDef): string {
-  return doctrineOf(card.id)?.toUpperCase() ?? card.kind;
+  return card.kind.toUpperCase();
+}
+
+export function cardDoctrineTag(card: CardDef): string | null {
+  return doctrineOf(card.id)?.toUpperCase() ?? null;
 }
 
 export function cardHasSeal(card: CardDef): boolean {
@@ -66,7 +123,7 @@ export function cardHasSeal(card: CardDef): boolean {
 export function setEnergy(current: number, max: number): void {
   const el = requireElement('energy');
   const pips = energyPips(current, max);
-  let markup = '';
+  let markup = `<span class="energy-text">${energyLabel(current, max)}</span>`;
   for (let i = 0; i < pips.lit; i++) markup += '<i class="pip lit"></i>';
   for (let i = 0; i < pips.dimmed; i++) markup += '<i class="pip spent"></i>';
   for (let i = 0; i < pips.bonus; i++) markup += '<i class="pip bonus"></i>';
@@ -83,237 +140,285 @@ export function flashEnergy(): void {
 }
 
 export function setIntegrity(hp: number, max: number, armor: number): void {
-  const filled = integritySegments(hp, max);
+  const filled = Math.max(0, Math.min(hp, max));
+  const plated = Math.max(0, armor);
   let segments = '';
-  for (let i = 0; i < INTEGRITY_SEGMENTS; i++) {
-    segments += `<i class="seg${i < filled ? ' filled' : ''}"></i>`;
-  }
+  for (let i = 0; i < filled; i++) segments += '<i class="seg filled"></i>';
+  for (let i = filled; i < max; i++) segments += '<i class="seg"></i>';
+  for (let i = 0; i < plated; i++) segments += '<i class="seg plated"></i>';
   requireElement('integrity').innerHTML =
     `<span class="bar">${segments}</span>` +
-    `<span class="value">${hp}/${max}</span>` +
-    (armor > 0 ? `<span class="armor">${armorLabel(armor)}</span>` : '');
+    `<span class="value">${filled}/${max}</span>`;
 }
 
 export function setMessage(text: string): void {
-  requireElement('msg').textContent = text;
-}
-
-function cardMarkup(card: CardDef, kindLabel: string): string {
-  return (
-    `<span class="art" style="background-image:url('${ART_ROOT}card-${card.id}.png')"></span>` +
-    `<span class="name">${card.name}</span>` +
-    `<span class="kind">${kindLabel}</span>` +
-    `<span class="cost">${card.cost}</span>` +
-    (card.hpCost ? `<span class="hpcost">${card.hpCost} HP</span>` : '') +
-    `<p class="blurb">${card.blurb}</p>`
-  );
-}
-
-function tipMarkup(card: CardDef, kindLabel: string): string {
-  return (
-    `<span class="tip-name">${card.name}</span>` +
-    `<span class="tip-cost">${card.cost}${card.hpCost ? ` +${card.hpCost} HP` : ''}</span>` +
-    `<span class="tip-kind">${kindLabel}</span>` +
-    `<p class="tip-blurb">${card.blurb}</p>`
-  );
-}
-
-export function setHand(
-  cards: CardDef[],
-  energy: number,
-  selectedId: string | null,
-  canvas: HTMLCanvasElement,
-  handlers: HandHandlers,
-): void {
-  const hand = requireElement('hand');
-  hand.textContent = '';
-  hideTip();
-  for (const card of cards) {
-    const el = document.createElement('div');
-    el.className =
-      'card' +
-      (card.id === selectedId ? ' selected' : '') +
-      (card.cost > energy ? ' dead' : '');
-    el.innerHTML = cardMarkup(card, card.kind);
-    el.style.setProperty('--doctrine-color', doctrineColor(doctrineOf(card.id)));
-    hand.appendChild(el);
-    attachCard(el, card.id, canvas, handlers);
-    attachTip(el, card, card.kind);
+  const el = requireElement('msg');
+  el.textContent = text;
+  el.classList.toggle('hidden', text === '');
+  for (let size = MSG_FONT_MAX; size >= MSG_FONT_MIN; size--) {
+    el.style.fontSize = `${size}px`;
+    if (el.scrollHeight <= el.clientHeight + 1) break;
   }
 }
 
-export interface RewardChoice {
-  card: CardDef;
-  doctrine: string | null;
+export type TurnBannerLabel = 'YOUR TURN' | 'ENEMY TURN' | 'SENTINEL CYCLE';
+
+export function turnBannerText(
+  combat: boolean,
+  turn: 'player' | 'enemy' | 'won' | 'lost',
+  boss = false,
+): TurnBannerLabel | null {
+  if (!combat) return null;
+  if (turn === 'player') return 'YOUR TURN';
+  if (turn === 'enemy') return boss ? 'SENTINEL CYCLE' : 'ENEMY TURN';
+  return null;
 }
 
-export interface RewardHandlers {
-  onTake(cardId: string): void;
-  onDecline(): void;
-}
+export type CombatBannerLabel = TurnBannerLabel | "T'AU CYCLE";
 
-export function setDeckLabel(size: number, cap: number): void {
-  requireElement('reward-deck').textContent = `DECK ${size}/${cap}`;
-}
-
-export function setRewardCards(choices: RewardChoice[], handlers: RewardHandlers): void {
-  const host = requireElement('reward-cards');
-  host.textContent = '';
-  for (const choice of choices) {
-    const kindLabel = choice.doctrine ? choice.doctrine.toUpperCase() : choice.card.kind;
-    const el = document.createElement('div');
-    el.className = 'card reward';
-    el.innerHTML = cardMarkup(choice.card, kindLabel);
-    el.style.setProperty(
-      '--doctrine-color',
-      doctrineColor(doctrineOf(choice.card.id) ?? (choice.doctrine as DoctrineId | null)),
-    );
-    const take = document.createElement('button');
-    take.type = 'button';
-    take.textContent = 'TAKE';
-    take.addEventListener('click', () => handlers.onTake(choice.card.id));
-    el.appendChild(take);
-    attachTip(el, choice.card, kindLabel);
-    host.appendChild(el);
+export function combatBannerLabel(
+  combat: boolean,
+  turn: 'player' | 'enemy' | 'won' | 'lost',
+  boss: boolean,
+  commander: boolean,
+  enemyPlayback: boolean,
+): CombatBannerLabel | null {
+  if (!combat) return null;
+  if (enemyPlayback || turn === 'enemy') {
+    return commander ? "T'AU CYCLE" : turnBannerText(true, 'enemy', boss);
   }
+  return turnBannerText(true, turn, boss);
 }
 
-export interface DeckEntry {
+export function setTurnBanner(label: TurnBannerLabel | null): void {
+  const el = requireElement('turn-banner');
+  el.classList.toggle('player', label === 'YOUR TURN');
+  el.classList.toggle('enemy', label !== null && label !== 'YOUR TURN');
+  el.classList.toggle('hidden', label === null);
+  el.textContent = label ?? '';
+}
+
+export function objectiveText(standingChambers: number, boss = false): string {
+  if (standingChambers <= 0) return 'THE DESCENT IS OPEN';
+  if (boss) return 'SLAY THE CANOPTEK TOMB SENTINEL';
+  return `CLEAR THE CHAMBERS (${standingChambers} STAND) - FIND THE DESCENT`;
+}
+
+export function setObjective(text: string): void {
+  requireElement('objective').textContent = text;
+}
+
+export function setFloorChip(floorNumber: number, modifier: ModifierId | null = null): void {
+  const el = requireElement('floor-chip');
+  const entry = modifier === null ? null : FLOOR_MODIFIERS[modifier];
+  el.textContent = `FLOOR ${floorNumber}` + (entry === null ? '' : ` - ${entry.name}`);
+  el.setAttribute('title', entry === null ? '' : entry.codexLine);
+}
+
+export function setTerrainChip(terrain: TerrainIdentity | null): void {
+  const el = requireElement('terrain-chip');
+  const entry = terrain === null ? null : terrainEntry(terrain);
+  el.classList.toggle('hidden', entry === null);
+  el.textContent = entry === null ? '' : `TERRAIN: ${entry.name}`;
+  el.setAttribute('title', entry === null ? '' : `OPEN CODEX - ${entry.name}`);
+}
+
+export function stanceChipLabel(stance: StanceId): string | null {
+  return stance === 'standard' ? null : stance.toUpperCase();
+}
+
+export function setStanceChip(stance: StanceId): void {
+  const el = requireElement('stance-chip');
+  const label = stanceChipLabel(stance);
+  el.classList.toggle('hidden', label === null);
+  el.textContent = label ?? '';
+}
+
+export function setOverwatchChip(armed: boolean): void {
+  const el = requireElement('overwatch-chip');
+  el.classList.toggle('hidden', !armed);
+  el.textContent = 'OVERWATCH ARMED';
+}
+
+export function setChargeReadout(count: number): void {
+  const el = requireElement('charge-chip');
+  el.classList.toggle('hidden', count === 0);
+  el.textContent = `CHARGES: ${count}`;
+}
+
+export function setPileReadout(counts: { draw: number; discard: number } | null): void {
+  const el = requireElement('pile-chip');
+  el.classList.toggle('hidden', counts === null);
+  el.textContent = counts === null ? '' : `DRAW ${counts.draw} / DISCARD ${counts.discard}`;
+}
+
+export function setCrusadePlate(crusade: CrusadeId | null): void {
+  const el = requireElement('crusade-plate');
+  el.classList.toggle('hidden', crusade === null);
+  el.textContent = crusade === null ? '' : CRUSADES[crusade].name;
+}
+
+export interface BossPlateView {
   name: string;
-  count: number;
+  hp: number;
+  maxHp: number;
+  phase: string | null;
+  repair: number | null;
 }
 
-export interface DeckGroup {
-  kind: CardKind;
-  entries: DeckEntry[];
+export function bossPlateLabel(view: BossPlateView): string {
+  const hp = Math.min(view.hp, view.maxHp);
+  return (
+    `${view.name} - HP ${hp}/${view.maxHp}` +
+    (view.phase !== null ? ` - ${view.phase}` : '') +
+    (view.repair !== null && view.repair > 0 ? ` - REPAIRS ${view.repair}` : '')
+  );
 }
 
-export function deckGroups(deck: string[], defs: CardDef[]): DeckGroup[] {
-  const counts = new Map<string, number>();
-  for (const id of deck) counts.set(id, (counts.get(id) ?? 0) + 1);
-  return KIND_ORDER.map((kind) => ({
-    kind,
-    entries: defs
-      .filter((def) => def.kind === kind && counts.has(def.id))
-      .map((def) => ({ name: def.name, count: counts.get(def.id)! })),
-  })).filter((group) => group.entries.length > 0);
+export function setBossPlate(view: BossPlateView | null): void {
+  const el = requireElement('boss-plate');
+  el.classList.toggle('hidden', view === null);
+  el.textContent = view === null ? '' : bossPlateLabel(view);
+  el.setAttribute(
+    'title',
+    view === null
+      ? ''
+      : "THE ROOM MASTER - THE NAME CHIP CARRIES ITS REMAINING HULL OUT OF ITS FULL POOL. EMPTY IT AND THE ROOM FALLS.",
+  );
 }
 
-export function setDeckViewer(deck: string[]): void {
-  const groups = deckGroups(deck, CARDS);
-  const markup = groups
-    .map(
-      (group) =>
-        `<p class="deck-kind">${group.kind.toUpperCase()}</p>` +
-        group.entries
-          .map((entry) => `<p class="deck-entry">${entry.name}${entry.count > 1 ? ` x${entry.count}` : ''}</p>`)
-          .join(''),
-    )
-    .join('');
-  requireElement('deck-viewer-list').innerHTML = markup;
+export interface PriestStatusPip {
+  label: string;
+  countdown: number | null;
 }
 
-export function showDeckViewer(show: boolean): void {
-  requireElement('deck-viewer').classList.toggle('hidden', !show);
+export function priestStatusLabel(pips: PriestStatusPip[]): string {
+  return pips
+    .map((pip) => (pip.countdown !== null ? `${pip.label} ${pip.countdown}` : pip.label))
+    .join(' - ');
 }
 
-function requireElement(id: string): HTMLElement {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`missing #${id} element`);
-  return el;
+export function setPriestStatus(pips: PriestStatusPip[]): void {
+  const el = requireElement('priest-status');
+  el.classList.toggle('hidden', pips.length === 0);
+  el.textContent = priestStatusLabel(pips);
 }
 
-const tip = () => requireElement('card-tip');
-
-function showTip(el: HTMLElement, card: CardDef, kindLabel: string): void {
-  const tipEl = tip();
-  tipEl.innerHTML = tipMarkup(card, kindLabel);
-  tipEl.classList.remove('hidden');
-  const cardRect = el.getBoundingClientRect();
-  const tipRect = tipEl.getBoundingClientRect();
-  const left = Math.max(4, cardRect.left + cardRect.width / 2 - tipRect.width / 2);
-  tipEl.style.left = `${Math.min(left, window.innerWidth - tipRect.width - 4)}px`;
-  tipEl.style.top = `${Math.max(4, cardRect.top - tipRect.height - 8)}px`;
+export function comboCost(cost: number, combo: boolean): number {
+  return combo ? Math.max(0, cost - 1) : cost;
 }
 
-function hideTip(): void {
-  tip().classList.add('hidden');
+function cardArtMarkup(card: CardDef): string {
+  const parents = parseFusedId(card.id);
+  const img = parents
+    ? parents
+        .map((id, i) => `<img class="artimg half half-${i}" src="${ART_ROOT}card-${id}.png" alt="" aria-hidden="true">`)
+        .join('')
+    : `<img class="artimg" src="${ART_ROOT}card-${card.id}.png" alt="" aria-hidden="true">`;
+  const seal = cardHasSeal(card) ? '<i class="seal" aria-hidden="true"></i>' : '';
+  return `<span class="art pending${parents ? ' fused' : ''}"><i class="cog" aria-hidden="true"></i>${img}${seal}</span>`;
 }
 
-function attachTip(el: HTMLElement, card: CardDef, kindLabel: string): void {
-  el.addEventListener('pointerenter', () => showTip(el, card, kindLabel));
-  el.addEventListener('pointerleave', hideTip);
-}
+const artWatched = newWeakSet<HTMLElement>();
 
-function attachCard(
-  el: HTMLElement,
-  cardId: string,
-  canvas: HTMLCanvasElement,
-  handlers: HandHandlers,
-): void {
-  let ghost: HTMLElement | null = null;
-  let startX = 0;
-  let startY = 0;
-  let lifted = false;
-
-  const placeGhost = (ev: PointerEvent) => {
-    if (!ghost) return;
-    ghost.style.left = `${ev.clientX + 10}px`;
-    ghost.style.top = `${ev.clientY + 10}px`;
+function watchCardArt(host: HTMLElement): void {
+  if (artWatched.has(host)) return;
+  artWatched.add(host);
+  const plateOf = (target: EventTarget | null): HTMLElement | null => {
+    if (!(target instanceof HTMLImageElement) || !target.classList.contains('artimg')) return null;
+    return target.closest<HTMLElement>('.art');
   };
+  host.addEventListener(
+    'load',
+    (ev) => {
+      plateOf(ev.target)?.classList.remove('pending');
+    },
+    true,
+  );
+  host.addEventListener(
+    'error',
+    (ev) => {
+      const plate = plateOf(ev.target);
+      if (plate) (ev.target as HTMLImageElement).style.visibility = 'hidden';
+    },
+    true,
+  );
+}
 
-  const cleanup = () => {
-    el.removeEventListener('pointermove', onMove);
-    el.removeEventListener('pointerup', onUp);
-    el.removeEventListener('pointercancel', onCancel);
-    if (lifted) {
-      el.classList.remove('lifted');
-      handlers.onLand(cardId);
+function settleCardArt(el: HTMLElement): void {
+  for (const img of el.querySelectorAll<HTMLImageElement>('img.artimg')) {
+    if (img.complete && img.naturalWidth > 0) {
+      img.closest<HTMLElement>('.art')?.classList.remove('pending');
     }
-    ghost?.remove();
-    ghost = null;
-    lifted = false;
-  };
-
-  const onMove = (ev: PointerEvent) => {
-    if (!lifted) {
-      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD_PX) return;
-      lifted = true;
-      el.classList.add('lifted');
-      hideTip();
-      ghost = el.cloneNode(true) as HTMLElement;
-      ghost.className = 'card ghost';
-      document.body.appendChild(ghost);
-      handlers.onLift(cardId);
-    }
-    placeGhost(ev);
-  };
-
-  const onUp = (ev: PointerEvent) => {
-    const wasLifted = lifted;
-    cleanup();
-    if (wasLifted) {
-      if (document.elementFromPoint(ev.clientX, ev.clientY) === canvas) {
-        const rect = canvas.getBoundingClientRect();
-        handlers.onDrop(cardId, ev.clientX - rect.left, ev.clientY - rect.top);
-      }
-    } else {
-      handlers.onSelect(cardId);
-    }
-  };
-
-  const onCancel = () => cleanup();
-
-  el.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0) return;
-    if (handlers.canBegin && !handlers.canBegin(cardId)) return;
-    ev.preventDefault();
-    hideTip();
-    el.setPointerCapture(ev.pointerId);
-    startX = ev.clientX;
-    startY = ev.clientY;
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerup', onUp);
-    el.addEventListener('pointercancel', onCancel);
-  });
+  }
 }
+
+function cardMarkup(card: CardDef, kindLabel: string, doctrineTag: string | null, upgrade: UpgradedCardView | null, combo = false, locked = false, price: number | null = null): string {
+  const cost = price ?? comboCost(upgrade ? upgrade.cost : card.cost, combo);
+  const free = cost === 0;
+  return (
+    `<span class="namebar${card.hpCost ? ' flesh' : ''}">` +
+    `<span class="name">${card.name}</span>` +
+    `<span class="cost${free ? ' free' : ''}">${free ? 'FREE' : cost}</span>` +
+    (card.hpCost ? `<span class="hpcost">${card.hpCost} HP</span>` : '') +
+    `</span>` +
+    `<span class="kind"><i class="sigil" aria-hidden="true"></i>${wrapKeywords(kindLabel)}` +
+    (upgrade?.sanctified ? '<span class="upgradetag sanctified">SANCTIFIED</span>' : '') +
+    (upgrade?.tuned ? '<span class="upgradetag tuned">TUNED</span>' : '') +
+    (combo ? '<span class="upgradetag combo">COMBO</span>' : '') +
+    (locked ? '<span class="upgradetag scrambled">SCRAMBLED</span>' : '') +
+    (doctrineTag ? `<span class="doctrine">${wrapKeywords(doctrineTag)}</span>` : '') +
+    `</span>` +
+    cardArtMarkup(card) +
+    `<p class="blurb">${wrapKeywords(card.blurb)}` +
+    (upgrade?.bonusLabel ? `<span class="bonus">${upgrade.bonusLabel}</span>` : '') +
+    `</p>`
+  );
+}
+
+const CARD_BLURB_LINE_HEIGHTS = ['1.3', '1.2', '1.1'];
+
+function measuredFontPx(el: HTMLElement, fallbackPx: number): number {
+  const computed = typeof getComputedStyle === 'function'
+    ? Number.parseFloat(getComputedStyle(el).fontSize)
+    : Number.NaN;
+  return Number.isFinite(computed) && computed > 0 ? computed : fallbackPx;
+}
+
+function shrinkTextToFloor(el: HTMLElement, floorPx: number, overflowing: () => boolean): void {
+  let px = Math.max(measuredFontPx(el, floorPx), floorPx);
+  while (px > floorPx && overflowing()) {
+    px = Math.max(floorPx, px - 0.5);
+    el.style.fontSize = `${px}px`;
+  }
+}
+
+function fitCardText(el: HTMLElement): void {
+  const floor = currentTextFloorPx();
+  const name = el.querySelector<HTMLElement>('.name');
+  if (name) {
+    shrinkTextToFloor(name, floor, () => name.scrollWidth > name.clientWidth);
+  }
+  const kind = el.querySelector<HTMLElement>('.kind');
+  if (kind) {
+    for (const tracking of ['1.5px', '1px', '0.5px', '0px']) {
+      if (kind.scrollWidth <= kind.clientWidth) break;
+      kind.style.letterSpacing = tracking;
+    }
+    const doctrine = kind.querySelector<HTMLElement>('.doctrine');
+    if (doctrine && kind.scrollWidth > kind.clientWidth) {
+      doctrine.style.display = 'none';
+    }
+    shrinkTextToFloor(kind, floor, () => kind.scrollWidth > kind.clientWidth);
+  }
+  const blurb = el.querySelector<HTMLElement>('.blurb');
+  if (blurb) {
+    const overflowing = () => blurb.scrollHeight > blurb.clientHeight;
+    shrinkTextToFloor(blurb, floor, overflowing);
+    for (const lineHeight of CARD_BLURB_LINE_HEIGHTS) {
+      if (!overflowing()) break;
+      blurb.style.lineHeight = lineHeight;
+    }
+  }
+}
+
