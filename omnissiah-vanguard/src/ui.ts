@@ -511,3 +511,28 @@ export function handCardSlotOf(target: EventTarget | null): number | null {
   if (card === null || card.dataset.slot === undefined) return null;
   return Number(card.dataset.slot);
 }
+
+const HAND_COMFORT_CARDS = 8;
+const HAND_BASE_GAP_PX = 14;
+const HAND_GAP_STEP_PX = 14;
+const HAND_MIN_GAP_PX = -70;
+const HAND_SCALE_STEP = 0.025;
+const HAND_MIN_SCALE = 0.75;
+const HAND_FIT_FLOOR_SCALE = 0.5;
+const HAND_CARD_WIDTH_PX = 168;
+export const HAND_DEFAULT_WIDTH_PX = 1920;
+
+export interface HandFan {
+  gapPx: number;
+  scale: number;
+}
+
+export function handFan(count: number, containerWidth = HAND_DEFAULT_WIDTH_PX): HandFan {
+  const extra = Math.max(0, count - HAND_COMFORT_CARDS);
+  const gapPx = Math.max(HAND_MIN_GAP_PX, HAND_BASE_GAP_PX - extra * HAND_GAP_STEP_PX);
+  const rampScale = Math.max(HAND_MIN_SCALE, 1 - extra * HAND_SCALE_STEP);
+  const fitScale = (containerWidth - (count - 1) * gapPx) / (count * HAND_CARD_WIDTH_PX);
+  const scale = Math.min(rampScale, Math.max(HAND_FIT_FLOOR_SCALE, fitScale));
+  return { gapPx, scale };
+}
+
