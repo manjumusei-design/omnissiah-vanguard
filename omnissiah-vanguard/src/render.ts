@@ -737,3 +737,128 @@ function drawTile(
 
   ctx.globalAlpha = 1;
 }
+
+function drawDecals(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
+  for (const [key, kind] of scene.decals) {
+    const g = parseKey(key);
+    if (!tileDrawn(scene.board, scene.fog, scene.now, g.x, g.y)) continue;
+    const image = decalTexture(kind);
+    if (!image) continue;
+    const fade = scene.fog ? revealAlpha(scene.now, scene.fog.revealed.get(key)) : 1;
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y;
+    ctx.globalAlpha = fade * DECAL_ALPHA;
+    ctx.drawImage(image, cx - DECAL_SIZE_PX / 2, cy - DECAL_SIZE_PX / 2, DECAL_SIZE_PX, DECAL_SIZE_PX);
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = fade * DECAL_DARKEN_ALPHA;
+    ctx.fillStyle = NEAR_BLACK;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawGrate(ctx: CanvasRenderingContext2D, g: GridPos, camera: Camera, age: number): void {
+  const s = toScreen(g);
+  const cx = s.x + camera.x;
+  const cy = s.y + camera.y;
+  const top = cy - WALL_HEIGHT - TILE_H / 2;
+  const height = TILE_H + WALL_HEIGHT;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cx - TILE_W / 2, top, TILE_W, height);
+  ctx.clip();
+  ctx.translate(0, Math.round((1 - age) * -height));
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = BRASS;
+  for (const bx of [-TILE_W * 0.32, 0, TILE_W * 0.32]) {
+    ctx.fillRect(cx + bx - 3, top, 6, height);
+  }
+  ctx.fillStyle = GUNMETAL;
+  ctx.fillRect(cx - TILE_W / 2, top + height - 4, TILE_W, 4);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawGateTile(ctx: CanvasRenderingContext2D, g: GridPos, board: TileKind[][], camera: Camera, now: number, fog: FogView | null): void {
+  if (!tileDrawn(board, fog, now, g.x, g.y)) return;
+  const s = toScreen(g);
+  const cx = s.x + camera.x;
+  const topCy = s.y + camera.y - tileRaise(board, g.x, g.y);
+  const art = gateTexture();
+  if (art) {
+    drawDiamondTexture(ctx, art, cx, topCy, 0, 0, art.width);
+    diamondPath(ctx, cx, topCy);
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = NEAR_BLACK;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    return;
+  }
+  ctx.save();
+  diamondPath(ctx, cx, topCy);
+  ctx.clip();
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = BRASS;
+  for (const bx of [-TILE_W * 0.32, 0, TILE_W * 0.32]) {
+    ctx.fillRect(cx + bx - 3, topCy - TILE_H / 2, 6, TILE_H);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+export const COLORBLIND_THREAT_COLOR = STEEL_LIGHT;
+
+export function threatFill(cover: number, colorblind: boolean): { alpha: number; color: string } {
+  return {
+    alpha: cover >= 3 ? 0.5 : cover === 2 ? 0.4 : 0.3,
+    color: colorblind ? COLORBLIND_THREAT_COLOR : DEEP_RED,
+  };
+}
+
+export const THREAT_BOUNDARY_ALPHA = 0.5;
+export const THREAT_BOUNDARY_COLOR = RUST;
+
+function drawThreatRegion(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  camera: Camera,
+  seen: (key: string) => boolean,
+): void {
+  for (const [key, cover] of scene.threat) {
+    if (!seen(key) || scene.targetTiles.has(key) || scene.targetEnemies.has(key)) continue;
+    const fill = threatFill(cover, scene.colorblind);
+    const s = toScreen(parseKey(key));
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+    ctx.globalAlpha = fill.alpha;
+    ctx.fillStyle = fill.color;
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  strokeTileRegionBoundary(
+    ctx,
+    [...scene.threat.keys()].filter(seen),
+    camera,
+    (g) => seen(`${g.x},${g.y}`) && scene.threat.has(`${g.x},${g.y}`),
+    THREAT_BOUNDARY_COLOR,
+    1,
+    THREAT_BOUNDARY_ALPHA,
+  );
+}
+
+function drawReachable(
+  ctx: CanvasRenderingContext2D,
+  g: GridPos,
+  camera: Camera,
+  alpha: number,
+): void {
+  const s = toScreen(g);
+  diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = BONE;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
