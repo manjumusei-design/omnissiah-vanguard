@@ -775,3 +775,230 @@ export interface UpgradePickerHandlers {
   onLeave(): void;
   onFuse?(): void;
 }
+
+const AFTER_HEADINGS: Record<UpgradeKind, string> = { sanctify: 'AS BLESSED', tune: 'AS TUNED' };
+const CONFIRM_LABELS: Record<UpgradeKind, string> = {
+  sanctify: 'SEAL THE BLESSING',
+  tune: 'SEAL THE TUNE',
+};
+const REFUSAL_LINES: Record<Exclude<UpgradeRefusal, null>, string> = {
+  'already-upgraded': 'ONE BLESSING PER RITE - ALREADY RECLAIMED',
+  'no-tune-slots': 'NO TUNE SLOTS REMAIN THIS RUN',
+  'no-bless-number': 'THE FORGE FINDS NO NUMBER TO BLESS',
+};
+
+function pickerRun(state: UpgradePickerState): Upgradable {
+  return {
+    upgrades: state.upgrades,
+    tunesUsed: state.tunesUsed,
+    tuneSlotsBonus: state.tuneSlotsBonus,
+    fusedCards: state.fusedCards,
+  };
+}
+
+function pickerResolvedCard(id: string, state: UpgradePickerState): CardDef | null {
+  return resolveCard(id, state.fusedCards);
+}
+
+export function fusionCostOf(state: UpgradePickerState): number {
+  return state.fusionCost ?? FUSION_COST;
+}
+
+function fusionDemandLine(state: UpgradePickerState): string {
+  const cost = fusionCostOf(state);
+  return cost === 0
+    ? "THE SACRISTY KEY FORGOES THE PRICE - ONE DECK SLOT FOR TWO AND THE SHRINE'S ONLY RITE"
+    : `THE RITE DEMANDS ${cost} PARTS, ONE DECK SLOT FOR TWO, AND THE SHRINE'S ONLY RITE`;
+}
+
+export function fusionReady(state: UpgradePickerState): boolean {
+  const unfused = state.deck.filter((id) => !isFusedId(id)).length;
+  return (state.parts ?? 0) >= fusionCostOf(state) && unfused >= 2;
+}
+
+export function fusionPreviewMarkup(state: UpgradePickerState): string {
+  const first = state.fusionFirstId ? pickerResolvedCard(state.fusionFirstId, state) : null;
+  if (!first) return '<p class="preview-hint">SELECT THE FIRST RITE TO UNIFY</p>';
+  const second = state.selectedId ? pickerResolvedCard(state.selectedId, state) : null;
+  if (!second) {
+    return (
+      `<div class="upgrade-side before"><p class="side-heading">FIRST HALF</p>` +
+      compactCardMarkup(first, first.cost) +
+      `</div>` +
+      '<p class="preview-hint">SELECT THE SECOND RITE TO UNIFY</p>'
+    );
+  }
+  const unified: CardDef = {
+    id: 'fused-preview',
+    name: 'UNIFIED LITANY',
+    cost: fusedCost(first, second),
+    kind: first.kind,
+    blurb: `${first.blurb} ${second.blurb}`,
+    effect: first.effect,
+  };
+  return (
+    `<div class="upgrade-compare">` +
+    `<div class="upgrade-side before"><p class="side-heading">FIRST HALF</p>` +
+    compactCardMarkup(first, first.cost) +
+    `</div>` +
+    '<i class="upgrade-arrow" aria-hidden="true"></i>' +
+    `<div class="upgrade-side before"><p class="side-heading">SECOND HALF</p>` +
+    compactCardMarkup(second, second.cost) +
+    `</div>` +
+    '<i class="upgrade-arrow" aria-hidden="true"></i>' +
+    `<div class="upgrade-side after"><p class="side-heading">AS UNIFIED</p>` +
+    previewCardMarkup(unified, unified.cost) +
+    `<p class="upgrade-delta">${fusionDemandLine(state)}</p>` +
+    `</div>` +
+    `</div>`
+  );
+}
+
+function compactCardMarkup(card: CardDef, cost: number): string {
+  return (
+    `<div class="preview-card">` +
+    `<span class="preview-namebar">` +
+    `<span class="preview-name">${card.name}</span>` +
+    `<span class="cost">${cost}</span>` +
+    `</span>` +
+    `<p class="preview-blurb">${wrapKeywords(card.blurb)}</p>` +
+    `</div>`
+  )
+}
+
+export function previewCardMarkup(
+  card: CardDef,
+  cost: number,
+  delta: { costChanged?: boolean; bonusLabel?: string | null; tag?: 'sanctified' | 'tuned' | null } = {},
+): string {
+  const doctrineTag = cardDoctrineTag(card);
+  return (
+    `<div class="preview-card${delta.tag ? ` ${delta.tag}` : ''}" style="--doctrine-color: ${doctrineColor(doctrineOf(card.id))}">` +
+    `<span class="namebar${card.hpCost ? ' flesh' : ''}">` +
+    `<span class="name">${card.name}</span>` +
+    `<span class="cost${delta.costChanged ? ' changed' : ''}">${cost}</span>` +
+    (card.hpCost ? `<span class="hpcost">${card.hpCost} HP</span>` : '') +
+    `</span>` +
+    `<span class="kind"><i class="sigil" aria-hidden="true"></i>${wrapKeywords(cardKindLabel(card))}` +
+    (delta.tag ? `<span class="upgradetag ${delta.tag}">${delta.tag.toUpperCase()}</span>` : '') +
+    (doctrineTag ? `<span class="doctrine">${wrapKeywords(doctrineTag)}</span>` : '') +
+    `</span>` +
+    cardArtMarkup(card) +
+    `<p class="blurb">${wrapKeywords(card.blurb)}` +
+    (delta.bonusLabel ? `<span class="bonus">${delta.bonusLabel}</span>` : '') +
+    `</p>` +
+    `</div>`
+  );
+}
+
+export const PURGE_WARNING = 'THIS RITE WILL BE DESTROYED - CONFIRM TO STRIP';
+
+export function purgePreviewMarkup(card: CardDef): string {
+  return `<p class="side-heading purge-warning">${PURGE_WARNING}</p>` + previewCardMarkup(card, card.cost);
+}
+
+export function renderPreviewMarkup(host: HTMLElement, markup: string): void {
+  watchCardArt(host);
+  host.innerHTML = markup;
+  settleCardArt(host);
+}
+
+export function upgradePreviewMarkup(state: UpgradePickerState): string {
+  const run = pickerRun(state);
+  const budget = TUNE_SLOTS_PER_RUN + (state.tuneSlotsBonus ?? 0);
+  let markup = `<p class="preview-tunes">TUNES LEFT ${tunesLeft(run)} OF ${budget}</p>`;
+  const card = state.selectedId ? pickerResolvedCard(state.selectedId, state) : null;
+  if (!card) {
+    return markup + '<p class="preview-hint">SELECT A RITE TO PREVIEW ITS RECLAMATION</p>';
+  }
+  const sanctify = upgradePreview(card, run, 'sanctify');
+  const tune = upgradePreview(card, run, 'tune');
+  for (const refusal of [sanctify.refusal, tune.refusal]) {
+    if (refusal !== null) markup += `<p class="preview-warning">${REFUSAL_LINES[refusal]}</p>`;
+  }
+  if (state.kind === null) {
+    return (
+      markup +
+      `<div class="upgrade-side before"><p class="side-heading">AS PRAYED</p>` +
+      previewCardMarkup(card, sanctify.costBefore) +
+      `</div>` +
+      '<p class="preview-hint">CHOOSE SANCTIFY OR TUNE</p>'
+    );
+  }
+  const preview = state.kind === 'sanctify' ? sanctify : tune;
+  const afterCard =
+    state.kind === 'tune'
+      ? previewCardMarkup(card, preview.costAfter, {
+          costChanged: preview.costAfter !== preview.costBefore,
+          tag: 'tuned',
+        })
+      : previewCardMarkup(card, preview.costAfter, { bonusLabel: preview.bonusLabel, tag: 'sanctified' });
+  const delta =
+    state.kind === 'tune'
+      ? `<p class="upgrade-delta">${
+          preview.costAfter !== preview.costBefore
+            ? 'COSTS 1 LESS ENERGY'
+            : 'ALREADY PRAYED AT ZERO ENERGY'
+        }</p>`
+      : '';
+  return (
+    markup +
+    `<div class="upgrade-compare">` +
+    `<div class="upgrade-side before"><p class="side-heading">AS PRAYED</p>` +
+    previewCardMarkup(card, preview.costBefore) +
+    `</div>` +
+    '<i class="upgrade-arrow" aria-hidden="true"></i>' +
+    `<div class="upgrade-side after"><p class="side-heading">${AFTER_HEADINGS[state.kind]}</p>` +
+    afterCard +
+    delta +
+    `</div>` +
+    `</div>`
+  );
+}
+
+function pickerButton(
+  host: HTMLElement,
+  label: string,
+  extraClass: string,
+  enabled: boolean,
+  onClick: () => void,
+): void {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = extraClass;
+  button.textContent = label;
+  button.disabled = !enabled;
+  button.addEventListener('click', onClick);
+  host.appendChild(button);
+}
+
+export function renderUpgradeRows(
+  host: HTMLElement,
+  deck: string[],
+  run: Upgradable,
+  selectedId: string | null,
+  onSelect: (cardId: string) => void,
+  disableSpent: boolean,
+  hideIds?: (cardId: string) => boolean,
+): void {
+  host.textContent = '';
+  for (const entry of upgradeEntries(deck, run)) {
+    if (hideIds && hideIds(entry.id)) continue;
+    const spent = entry.sanctified || entry.tuned;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className =
+      'upgrade-entry' +
+      (entry.id === selectedId ? ' selected' : '') +
+      (spent ? ' spent' : '');
+    row.disabled = disableSpent && spent;
+    row.innerHTML =
+      `<span class="entry-name">${entry.name}${entry.count > 1 ? ` x${entry.count}` : ''}</span>` +
+      `<span class="entry-cost">COST ${entry.cost}</span>` +
+      (entry.sanctified ? '<span class="upgradetag sanctified">SANCTIFIED</span>' : '') +
+      (entry.tuned ? '<span class="upgradetag tuned">TUNED</span>' : '');
+    if (!disableSpent || !spent) row.addEventListener('click', () => onSelect(entry.id));
+    host.appendChild(row);
+  }
+}
+
