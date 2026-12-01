@@ -1,6 +1,4 @@
 import {
-  BOARD_COLS,
-  BOARD_ROWS,
   type TileKind,
 } from './board';
 import {
@@ -12,12 +10,15 @@ import {
   GUNMETAL,
   NEAR_BLACK,
   PALE_GREEN,
+  RUST,
   SIGNAL_GREEN,
   SLATE_DARK,
+  STEEL_LIGHT,
   VOID_DARK,
 } from './palette';
 import { TILE_H, TILE_W, toScreen, type GridPos, type ScreenPos } from './projection';
 import {
+  priestIdleBob,
   drawEnemy,
   drawPixelRect,
   drawRig,
@@ -26,17 +27,60 @@ import {
   enemySpriteTopRow,
   PRIEST_SCALE,
 } from './rig';
-import { ENEMY_TYPES, type EnemyTypeId } from './enemies';
+import { ENEMY_TYPES, octantToEnemyFacing, type EnemyTypeId } from './enemies';
+import { revealAlpha } from './fog';
+import { drawPriest3D, priest3DReady } from './priest3d';
+import { MIN_TEXT_PX, type RejectedTile } from './ui';
 import {
+  decalTexture,
   floorTexture,
+  gateTexture,
+  statusTileTexture,
+  voidBackdropTexture,
   wallFaceTexture,
   wallTopTexture,
+  type StatusTileKind,
 } from './textures';
+import { type DecalKind, type DungeonFloor } from './dungeon';
+import type { BiomeId } from './encounters';
 import type { ArtImage } from './assets';
+import type { Telegraph } from './combat';
+import type { StatusId, StatusInstance } from './statuses';
 import type { Facing, UnitTypeId } from './units';
 
 const WALL_HEIGHT = 24;
-const RAISED_HEIGHT = 10;
+const VOID_BACKDROP_ALPHA = 0.3;
+const DECAL_SIZE_PX = 44;
+const DECAL_ALPHA = 0.55;
+const DECAL_DARKEN_ALPHA = 0.25;
+
+export { WALL_HEIGHT };
+
+export interface BiomeTintOverlay {
+  color: string;
+  alpha: number;
+}
+
+const FOUNDRY_TINT_VARIANT: readonly BiomeTintOverlay[] = [
+  { color: BRASS, alpha: 0.16 },
+  { color: DEEP_RED, alpha: 0.12 },
+];
+
+const VAULT_TINT_VARIANT: readonly BiomeTintOverlay[] = [
+  { color: STEEL_LIGHT, alpha: 0.1 },
+  { color: SLATE_DARK, alpha: 0.22 },
+  { color: NEAR_BLACK, alpha: 0.14 },
+];
+
+const BIOME_TINT_VARIANTS: Readonly<Record<BiomeId, readonly BiomeTintOverlay[]>> = {
+  tomb: [],
+  foundry: FOUNDRY_TINT_VARIANT,
+  vault: VAULT_TINT_VARIANT,
+};
+
+export function biomeTintVariant(biome: BiomeId): readonly BiomeTintOverlay[] {
+  return BIOME_TINT_VARIANTS[biome];
+}
 
 export const PRIEST_FOOT_OFFSET = 8;
 
@@ -45,19 +89,56 @@ export interface Camera {
   y: number;
 }
 
+export interface StatusPipView {
+  id: StatusId | 'necrodermis';
+  label: string;
+  countdown: number | null;
+}
+
+const STATUS_NAMES: Record<StatusId, string> = {
+  blessing: 'BLESSING',
+  corrupted: 'CORRUPTED',
+  scrambled: 'SCRAMBLED',
+  weakened: 'WEAKENED',
+  veiled: 'VEILED',
+  entropic: 'ENTROPIC',
+  marked: 'MARKED',
+  branded: 'BRANDED',
+  suppressed: 'SUPPRESSED',
+};
+
+const FLAT_TICK_STATUSES: ReadonlySet<StatusId> = new Set(['corrupted']);
+
+export function statusPipViews(statuses: StatusInstance[]): StatusPipView[] {
+  return statuses.map((status) => ({
+    id: status.id,
+    label: status.stacks > 1 && !FLAT_TICK_STATUSES.has(status.id)
+      ? `${STATUS_NAMES[status.id]} x${status.stacks}`
+      : STATUS_NAMES[status.id],
+    countdown: status.duration > 0 ? status.duration : null,
+  }));
+}
+
 export interface UnitView {
   id: string;
   typeId: UnitTypeId;
+  grid: GridPos;
   foot: ScreenPos;
   facing: Facing;
+  facingDeg: number;
   phase: number;
   moving: boolean;
   hpRatio: number;
   label: string | null;
   showHpBar: boolean;
+  elite: boolean;
+  awakened?: boolean;
   flash: number;
+  cast: number;
   alpha: number;
   tint?: number;
+  pips: StatusPipView[];
+  reassembly: number | null;
 }
 
 export interface FloaterView {
@@ -87,30 +168,165 @@ export interface IntentView {
   strong: boolean;
 }
 
+export interface FogView {
+  visible: Set<string>;
+  explored: Set<string>;
+  revealed: Map<string, number>;
+}
+
+export interface GrateView {
+  key: string;
+  age: number;
+}
+
+export interface TileTint {
+  key: string;
+  kind: 'shrine' | 'shrine-spent' | 'exit' | 'console';
+}
+
 export interface Scene {
   board: TileKind[][];
+  floor: DungeonFloor | null;
+  biome: BiomeId;
+  decals: Map<string, DecalKind>;
   threat: Map<string, number>;
   showThreat: boolean;
   reachable: Set<string>;
+  explore: boolean;
+  hoverTile: GridPos | null;
   units: UnitView[];
   turrets: GridPos[];
   sanctified: Set<string>;
+  timedHazards: Set<string>;
+  armedVents: Set<string>;
+  gravWellTiles: Set<string>;
   targetTiles: Set<string>;
   targetEnemies: Set<string>;
   intent: IntentView | null;
+  telegraph: Telegraph | null;
+  echoTelegraph: string[];
+  chargeTiles: Set<string>;
   pendingPath: GridPos[] | null;
   floaters: FloaterView[];
   projectile: ProjectileView | null;
   ring: { grid: GridPos; age: number } | null;
   glows: GlowView[];
+  fog: FogView | null;
+  tints: TileTint[];
+  grates: GrateView[];
+  gateTiles: Set<string>;
+  rejectedTiles: RejectedTile[];
+  tutorialGlow: GridPos[];
+  colorblind: boolean;
+  now: number;
+  tileLayerVersion: number;
+}
+
+interface TileLayer {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  version: number;
+  board: TileKind[][];
+  floor: DungeonFloor | null;
+  biome: BiomeId;
+  originX: number;
+  originY: number;
+}
+
+let tileLayer: TileLayer | null = null;
+
+const TILE_CAMERA: Camera = { x: 0, y: 0 };
+
+function fogRevealSettled(scene: Scene): boolean {
+  if (scene.fog === null) return true;
+  for (const revealedAt of scene.fog.revealed.values()) {
+    if (revealAlpha(scene.now, revealedAt) < 1) return false;
+  }
+  return true;
+}
+
+function tileLayerStale(scene: Scene): boolean {
+  return tileLayer === null
+    || tileLayer.version !== scene.tileLayerVersion
+    || tileLayer.board !== scene.board
+    || tileLayer.floor !== scene.floor
+    || tileLayer.biome !== scene.biome
+    || !fogRevealSettled(scene);
+}
+
+function applyBiomeTint(ctx: CanvasRenderingContext2D, biome: BiomeId, width: number, height: number): void {
+  const variant = BIOME_TINT_VARIANTS[biome];
+  if (variant.length === 0) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-atop';
+  for (const overlay of variant) {
+    ctx.globalAlpha = overlay.alpha;
+    ctx.fillStyle = overlay.color;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+function redrawTileLayer(scene: Scene): void {
+  const rows = scene.board.length;
+  const cols = scene.board[0]?.length ?? 0;
+  const originX = -(rows - 1) * (TILE_W / 2) - TILE_W / 2 - 2;
+  const originY = -TILE_H / 2 - WALL_HEIGHT - 2;
+  const width = Math.max(1, Math.ceil((cols - 1) * (TILE_W / 2) + TILE_W / 2 + 2 - originX));
+  const height = Math.max(1, Math.ceil((cols + rows - 2) * (TILE_H / 2) + TILE_H / 2 + 2 - originY));
+  if (!tileLayer || tileLayer.canvas.width !== width || tileLayer.canvas.height !== height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const layerCtx = canvas.getContext('2d');
+    if (!layerCtx) throw new Error('2D context unavailable');
+    tileLayer = {
+      canvas,
+      ctx: layerCtx,
+      version: scene.tileLayerVersion,
+      board: scene.board,
+      floor: scene.floor,
+      biome: scene.biome,
+      originX,
+      originY,
+    };
+  }
+  const layer = tileLayer;
+  layer.version = scene.tileLayerVersion;
+  layer.board = scene.board;
+  layer.floor = scene.floor;
+  layer.biome = scene.biome;
+  layer.originX = originX;
+  layer.originY = originY;
+  const layerCtx = layer.ctx;
+  layerCtx.imageSmoothingEnabled = false;
+  layerCtx.clearRect(0, 0, width, height);
+  layerCtx.save();
+  layerCtx.translate(-originX, -originY);
+  for (let sum = 0; sum <= cols + rows - 2; sum++) {
+    for (let x = Math.max(0, sum - (rows - 1)); x <= Math.min(cols - 1, sum); x++) {
+      const y = sum - x;
+      if (scene.board[y]?.[x]) {
+        drawTile(layerCtx, scene.board, x, y, TILE_CAMERA, scene.fog, scene.now, scene.floor);
+      }
+    }
+  }
+  drawDecals(layerCtx, scene, TILE_CAMERA);
+  strokeFloorBoundary(layerCtx, scene.board, scene.fog, scene.now, TILE_CAMERA);
+  layerCtx.restore();
+  applyBiomeTint(layerCtx, scene.biome, width, height);
 }
 
 export const TURRET_FOOT_OFFSET = 6;
 
+export function consoleOutlineAlpha(now: number): number {
+  return 0.3 + 0.15 * Math.sin((now / 900) * Math.PI * 2);
+}
+
 export function tileRaise(board: TileKind[][], x: number, y: number): number {
   const tile = board[y]?.[x];
   if (tile === 'wall') return WALL_HEIGHT;
-  if (tile === 'raised') return RAISED_HEIGHT;
   return 0;
 }
 
@@ -233,27 +449,121 @@ function drawFloorDiamond(
   light: boolean,
   gx: number,
   gy: number,
+  alpha = 1,
+  tex: ArtImage | null = floorTexture(),
 ): void {
-  diamondPath(ctx, cx, cy, TILE_W + 2, TILE_H + 2);
+  ctx.globalAlpha = alpha;
+  const spread = alpha === 1 ? 2 : 0;
+  diamondPath(ctx, cx, cy, TILE_W + spread, TILE_H + spread);
   ctx.fillStyle = VOID_DARK;
   ctx.fill();
-  const tex = floorTexture();
   if (tex) {
     const s = floorSample(gx, gy);
     drawDiamondTexture(ctx, tex, cx, cy, s.sx, s.sy, FLOOR_SAMPLE);
     diamondPath(ctx, cx, cy);
-    ctx.globalAlpha = light ? 0.25 : 0.75;
+    ctx.globalAlpha = (light ? 0.25 : 0.75) * alpha;
     ctx.fillStyle = light ? ASH_GRAY : VOID_DARK;
     ctx.fill();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = alpha;
   } else {
     diamondPath(ctx, cx, cy);
     ctx.fillStyle = light ? ASH_GRAY : SLATE_DARK;
     ctx.fill();
   }
-  ctx.strokeStyle = NEAR_BLACK;
-  ctx.lineWidth = 1;
+  ctx.globalAlpha = alpha;
+}
+
+type DiamondEdge = 'north' | 'east' | 'south' | 'west';
+
+const EDGE_NEIGHBOR: Record<DiamondEdge, GridPos> = {
+  north: { x: 0, y: -1 },
+  east: { x: 1, y: 0 },
+  south: { x: 0, y: 1 },
+  west: { x: -1, y: 0 },
+};
+
+function traceBoundaryEdges(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  bounded: (edge: DiamondEdge) => boolean,
+): void {
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
+  const edges: Array<[DiamondEdge, ScreenPos, ScreenPos]> = [
+    ['north', { x: cx, y: cy - hh }, { x: cx + hw, y: cy }],
+    ['east', { x: cx + hw, y: cy }, { x: cx, y: cy + hh }],
+    ['south', { x: cx, y: cy + hh }, { x: cx - hw, y: cy }],
+    ['west', { x: cx - hw, y: cy }, { x: cx, y: cy - hh }],
+  ];
+  for (const [edge, a, b] of edges) {
+    if (!bounded(edge)) continue;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+  }
+}
+
+function strokeTracedPath(ctx: CanvasRenderingContext2D, color: string, width: number, alpha: number): void {
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
   ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 1;
+}
+
+function isFloorPlaneTile(board: TileKind[][], x: number, y: number): boolean {
+  const kind = board[y]?.[x];
+  return kind !== undefined && kind !== 'wall';
+}
+
+function tileDrawn(board: TileKind[][], fog: FogView | null, now: number, x: number, y: number): boolean {
+  if (fogLevel(fog, x, y) === 'hidden') return false;
+  return !fog || revealAlpha(now, fog.revealed.get(`${x},${y}`)) > 0;
+}
+
+function strokeFloorBoundary(
+  ctx: CanvasRenderingContext2D,
+  board: TileKind[][],
+  fog: FogView | null,
+  now: number,
+  camera: Camera,
+): void {
+  ctx.beginPath();
+  for (let y = 0; y < board.length; y++) {
+    for (let x = 0; x < board[y]!.length; x++) {
+      if (!isFloorPlaneTile(board, x, y) || !tileDrawn(board, fog, now, x, y)) continue;
+      const s = toScreen({ x, y });
+      traceBoundaryEdges(ctx, s.x + camera.x, s.y + camera.y, (edge) => {
+        const n = EDGE_NEIGHBOR[edge];
+        return !isFloorPlaneTile(board, x + n.x, y + n.y) || !tileDrawn(board, fog, now, x + n.x, y + n.y);
+      });
+    }
+  }
+  strokeTracedPath(ctx, NEAR_BLACK, 1, 1);
+}
+
+function strokeTileRegionBoundary(
+  ctx: CanvasRenderingContext2D,
+  keys: Iterable<string>,
+  camera: Camera,
+  inRegion: (g: GridPos) => boolean,
+  color: string,
+  width: number,
+  alpha: number,
+): void {
+  ctx.beginPath();
+  for (const key of keys) {
+    const g = parseKey(key);
+    const s = toScreen(g);
+    traceBoundaryEdges(ctx, s.x + camera.x, s.y + camera.y, (edge) => {
+      const n = EDGE_NEIGHBOR[edge];
+      return !inRegion({ x: g.x + n.x, y: g.y + n.y });
+    });
+  }
+  strokeTracedPath(ctx, color, width, alpha);
 }
 
 function drawBlockSides(
@@ -288,20 +598,64 @@ function drawBlockSides(
   }
 }
 
+type FogLevel = 'hidden' | 'dim' | 'lit';
+
+function fogLevel(fog: FogView | null, x: number, y: number): FogLevel {
+  if (!fog) return 'lit';
+  const key = `${x},${y}`;
+  if (!fog.explored.has(key)) return 'hidden';
+  return fog.visible.has(key) ? 'lit' : 'dim';
+}
+
+function drawStandingProp(
+  ctx: CanvasRenderingContext2D,
+  art: ArtImage | null,
+  cx: number,
+  topCy: number,
+  fade: number,
+  fallback: () => void,
+): void {
+  if (!art) {
+    fallback();
+    return;
+  }
+  const height = TILE_W * 0.8;
+  const width = height * (art.width / art.height);
+  const baseY = topCy + TILE_H * 0.3;
+  ctx.globalAlpha = fade * 0.4;
+  ctx.fillStyle = NEAR_BLACK;
+  ctx.beginPath();
+  ctx.ellipse(cx, topCy + 4, TILE_W * 0.34, TILE_H * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = fade;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(art, cx - width / 2, baseY - height, width, height);
+  ctx.globalAlpha = 1;
+}
+
 function drawTile(
   ctx: CanvasRenderingContext2D,
   board: TileKind[][],
   x: number,
   y: number,
   camera: Camera,
+  fog: FogView | null,
+  now: number,
+  floor: DungeonFloor | null,
 ): void {
   const kind = board[y]?.[x];
   if (!kind) return;
+  const level = fogLevel(fog, x, y);
+  if (level === 'hidden') return;
+  const fade = fog ? revealAlpha(now, fog.revealed.get(`${x},${y}`)) : 1;
+  if (fade <= 0) return;
   const s = toScreen({ x, y });
   const cx = s.x + camera.x;
   const cy = s.y + camera.y;
   const topCy = cy - tileRaise(board, x, y);
   const light = (x + y) % 2 === 0;
+  const tex = floorTexture();
+  ctx.globalAlpha = fade;
 
   switch (kind) {
     case 'wall': {
@@ -321,18 +675,12 @@ function drawTile(
       ctx.stroke();
       break;
     }
-    case 'raised':
-      drawBlockSides(ctx, cx, cy, RAISED_HEIGHT);
-      drawFloorDiamond(ctx, cx, topCy, light, x, y);
-      diamondPath(ctx, cx, topCy);
-      ctx.strokeStyle = BRASS;
-      ctx.stroke();
-      break;
     case 'hazard':
-      drawFloorDiamond(ctx, cx, topCy, light, x, y);
+      drawFloorDiamond(ctx, cx, topCy, light, x, y, fade, tex);
       ctx.save();
       diamondPath(ctx, cx, topCy);
       ctx.clip();
+      ctx.globalAlpha = fade;
       ctx.fillStyle = SIGNAL_GREEN;
       for (let sy = -TILE_H / 2 + 4; sy < TILE_H / 2; sy += 6) {
         ctx.fillRect(cx - TILE_W / 2, topCy + sy, TILE_W, 2);
@@ -340,340 +688,52 @@ function drawTile(
       ctx.restore();
       break;
     case 'console':
-      drawFloorDiamond(ctx, cx, topCy, light, x, y);
-      drawPixelRect(ctx, cx - 9, topCy - 15, 18, 11, NEAR_BLACK);
-      drawPixelRect(ctx, cx - 8, topCy - 14, 16, 9, GUNMETAL);
-      drawPixelRect(ctx, cx - 5, topCy - 12, 8, 4, SIGNAL_GREEN);
+      drawFloorDiamond(ctx, cx, topCy, light, x, y, fade, tex);
+      drawStandingProp(ctx, statusTileTexture('console'), cx, topCy, fade, () => {
+        ctx.globalAlpha = fade;
+        drawPixelRect(ctx, cx - 9, topCy - 15, 18, 11, NEAR_BLACK);
+        drawPixelRect(ctx, cx - 8, topCy - 14, 16, 9, GUNMETAL);
+        drawPixelRect(ctx, cx - 5, topCy - 12, 8, 4, SIGNAL_GREEN);
+      });
+      break;
+    case 'vent':
+      drawFloorDiamond(ctx, cx, topCy, light, x, y, fade, tex);
+      ctx.save();
+      diamondPath(ctx, cx, topCy);
+      ctx.clip();
+      ctx.globalAlpha = fade * 0.8;
+      ctx.fillStyle = SLATE_DARK;
+      for (let sy = -TILE_H / 2 + 5; sy < TILE_H / 2; sy += 6) {
+        ctx.fillRect(cx - TILE_W / 2 + 3, topCy + sy, TILE_W - 6, 2);
+      }
+      ctx.restore();
+      break;
+    case 'datastack':
+      drawFloorDiamond(ctx, cx, topCy, light, x, y, fade, tex);
+      drawStandingProp(ctx, null, cx, topCy, fade, () => {
+        ctx.globalAlpha = fade;
+        drawPixelRect(ctx, cx - 7, topCy - 21, 14, 17, NEAR_BLACK);
+        drawPixelRect(ctx, cx - 6, topCy - 20, 12, 15, GUNMETAL);
+        drawPixelRect(ctx, cx - 4, topCy - 18, 8, 6, BRASS);
+        drawPixelRect(ctx, cx - 4, topCy - 9, 8, 2, SIGNAL_GREEN);
+        drawPixelRect(ctx, cx - 6, topCy + 1, 12, 2, NEAR_BLACK);
+      });
       break;
     case 'shrine':
-      drawFloorDiamond(ctx, cx, topCy, light, x, y);
-      drawPixelRect(ctx, cx - 4, topCy - 19, 8, 27, NEAR_BLACK);
-      drawPixelRect(ctx, cx - 3, topCy - 18, 6, 25, DEEP_RED);
-      drawPixelRect(ctx, cx - 1, topCy - 18, 2, 25, DARK_CRIMSON);
-      drawPixelRect(ctx, cx - 3, topCy + 4, 6, 2, NEAR_BLACK);
+      drawFloorDiamond(ctx, cx, topCy, light, x, y, fade, tex);
+      drawStandingProp(ctx, statusTileTexture('shrine'), cx, topCy, fade, () => {
+        ctx.globalAlpha = fade;
+        drawPixelRect(ctx, cx - 4, topCy - 19, 8, 27, NEAR_BLACK);
+        drawPixelRect(ctx, cx - 3, topCy - 18, 6, 25, DEEP_RED);
+        drawPixelRect(ctx, cx - 1, topCy - 18, 2, 25, DARK_CRIMSON);
+        drawPixelRect(ctx, cx - 3, topCy + 4, 6, 2, NEAR_BLACK);
+      });
       break;
+    case 'gate':
     case 'floor':
-      drawFloorDiamond(ctx, cx, topCy, light, x, y);
+      drawFloorDiamond(ctx, cx, topCy, light, x, y, fade, tex);
       break;
   }
-}
 
-function drawThreat(ctx: CanvasRenderingContext2D, g: GridPos, camera: Camera, cover: number): void {
-  const s = toScreen(g);
-  diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-  if (cover >= 3) {
-    ctx.globalAlpha = 0.2;
-    ctx.fillStyle = PALE_GREEN;
-    ctx.fill();
-  } else if (cover === 2) {
-    ctx.globalAlpha = 0.1;
-    ctx.fillStyle = PALE_GREEN;
-    ctx.fill();
-  }
-  ctx.globalAlpha = cover === 1 ? 0.35 : 0.55;
-  ctx.strokeStyle = SIGNAL_GREEN;
-  ctx.lineWidth = 1;
-  ctx.stroke();
   ctx.globalAlpha = 1;
-}
-
-function drawReachable(
-  ctx: CanvasRenderingContext2D,
-  g: GridPos,
-  camera: Camera,
-  alpha: number,
-): void {
-  const s = toScreen(g);
-  diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-  ctx.globalAlpha = alpha;
-  ctx.strokeStyle = BONE;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1;
-}
-
-function parseKey(key: string): GridPos {
-  const [xs, ys] = key.split(',');
-  return { x: Number(xs), y: Number(ys) };
-}
-
-function drawTargetHighlights(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
-  for (const key of scene.targetTiles) {
-    const s = toScreen(parseKey(key));
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-    ctx.globalAlpha = 0.18;
-    ctx.fillStyle = BRASS;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = BRASS;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.lineWidth = 1;
-  }
-  for (const key of scene.targetEnemies) {
-    const s = toScreen(parseKey(key));
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-    ctx.globalAlpha = 0.4;
-    ctx.fillStyle = DEEP_RED;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = BONE;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.lineWidth = 1;
-  }
-}
-
-function drawIntent(ctx: CanvasRenderingContext2D, intent: IntentView, camera: Camera): void {
-  const level = intent.strong ? 1 : 0.58;
-  if (intent.path.length > 0) {
-    ctx.globalAlpha = 0.4 * level;
-    ctx.strokeStyle = BRASS;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    const start = toScreen(intent.path[0]!);
-    ctx.moveTo(start.x + camera.x, start.y + camera.y);
-    for (const g of intent.path.slice(1)) {
-      const s = toScreen(g);
-      ctx.lineTo(s.x + camera.x, s.y + camera.y);
-    }
-    ctx.stroke();
-  }
-  if (intent.destination) {
-    const s = toScreen(intent.destination);
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-    ctx.globalAlpha = 0.2 * level;
-    ctx.fillStyle = BRASS;
-    ctx.fill();
-    ctx.globalAlpha = 0.9 * level;
-    ctx.strokeStyle = BRASS;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-  if (intent.target) {
-    const s = toScreen(intent.target);
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-    ctx.globalAlpha = 0.9 * level;
-    ctx.strokeStyle = DEEP_RED;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y, TILE_W * 0.45, TILE_H * 0.45);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1;
-}
-
-function drawPendingPath(ctx: CanvasRenderingContext2D, path: GridPos[], camera: Camera): void {
-  const last = path.length - 1;
-  for (const [i, g] of path.entries()) {
-    const s = toScreen(g);
-    const cx = s.x + camera.x;
-    const cy = s.y + camera.y;
-    const destination = i === last;
-    if (destination) {
-      diamondPath(ctx, cx, cy);
-      ctx.globalAlpha = 0.35;
-      ctx.fillStyle = BONE;
-      ctx.fill();
-    } else {
-      diamondPath(ctx, cx, cy, TILE_W * 0.55, TILE_H * 0.55);
-      ctx.globalAlpha = 0.3;
-      ctx.fillStyle = BONE;
-      ctx.fill();
-    }
-    diamondPath(ctx, cx, cy);
-    ctx.globalAlpha = destination ? 1 : 0.85;
-    ctx.strokeStyle = BONE;
-    ctx.lineWidth = destination ? 2.5 : 1.5;
-    ctx.stroke();
-    diamondPath(ctx, cx, cy, TILE_W * 0.55, TILE_H * 0.55);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1;
-}
-
-function drawUnitView(ctx: CanvasRenderingContext2D, unit: UnitView, camera: Camera): void {
-  const px = unit.foot.x + camera.x;
-  const py = unit.foot.y + camera.y;
-  if (unit.typeId === 'techpriest') {
-    drawShadow(ctx, px, py, PRIEST_SCALE);
-    drawRig(ctx, px, py, unit.facing, unit.phase, unit.moving);
-    return;
-  }
-  drawEnemy(ctx, unit.typeId as EnemyTypeId, px, py, unit.phase, {
-    flip: unit.facing === 3,
-    alpha: unit.alpha,
-    flash: unit.flash,
-    tint: unit.tint,
-  });
-}
-
-const LABEL_BAR_GAP_PX = 4;
-const LABEL_FONT = '9px "Courier New", monospace';
-const LABEL_BASELINE_TO_PILL_TOP = 9;
-const PILL_PAD_X = 3;
-
-function drawUnits(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
-  const entries: Array<{ y: number; paint: () => void }> = [];
-  for (const unit of scene.units) {
-    entries.push({ y: unit.foot.y, paint: () => drawUnitView(ctx, unit, camera) });
-  }
-  for (const pos of scene.turrets) {
-    const foot = tileFoot(scene.board, pos, TURRET_FOOT_OFFSET);
-    entries.push({ y: foot.y, paint: () => drawTurret(ctx, foot.x + camera.x, foot.y + camera.y) });
-  }
-  entries.sort((a, b) => a.y - b.y);
-  for (const entry of entries) entry.paint();
-
-  for (const unit of scene.units) {
-    if (!unit.showHpBar) continue;
-    const typeId = unit.typeId as EnemyTypeId;
-    const type = ENEMY_TYPES[typeId];
-    const px = unit.foot.x + camera.x;
-    const headY = unit.foot.y + camera.y - (31 - enemySpriteTopRow(typeId)) * type.scale;
-    const barY = headY - LABEL_BAR_GAP_PX;
-    if (unit.label) {
-      ctx.font = LABEL_FONT;
-      ctx.textAlign = 'center';
-      const textWidth = ctx.measureText(unit.label).width;
-      ctx.globalAlpha = 0.72;
-      drawPixelRect(
-        ctx,
-        px - textWidth / 2 - PILL_PAD_X,
-        barY - LABEL_BASELINE_TO_PILL_TOP,
-        textWidth + PILL_PAD_X * 2,
-        11,
-        NEAR_BLACK,
-      );
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = BONE;
-      ctx.fillText(unit.label, px, barY -4);
-      ctx.textAlign = 'left';
-    }
-    drawPixelRect(ctx, px - 16, barY, 32, 4, NEAR_BLACK);
-    const fill = Math.round(30 * Math.max(0, Math.min(1, unit.hpRatio)));
-    if (fill > 0) drawPixelRect(ctx, px - 15, barY + 1, fill, 2, DEEP_RED);
-  }
-}
-
-function drawGlow(ctx: CanvasRenderingContext2D, glow: GlowView, camera: Camera): void {
-  const s = toScreen(glow.grid);
-  diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-  ctx.globalAlpha = (1 - glow.age) * 0.55;
-  ctx.fillStyle = glow.color;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-}
-
-function drawRing(ctx: CanvasRenderingContext2D, ring: { grid: GridPos; age: number }, camera: Camera): void {
-  ctx.globalAlpha = (1 - ring.age) * 0.7;
-  ctx.strokeStyle = BONE;
-  ctx.lineWidth = 2;
-  for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
-      const s = toScreen({ x: ring.grid.x + dx, y: ring.grid.y + dy });
-      diamondPath(ctx, s.x + camera.x, s.y + camera.y);
-      ctx.stroke();
-    }
-  }
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1;
-}
-
-function drawProjectile(ctx: CanvasRenderingContext2D, p: ProjectileView, camera: Camera): void {
-  const t = Math.min(1, p.t);
-  const tailT = Math.max(0, t - 0.3);
-  const head = { x: p.from.x + (p.to.x - p.from.x) * t + camera.x, y: p.from.y + (p.to.y - p.from.y) * t + camera.y };
-  const tail = { x: p.from.x + (p.to.x - p.from.x) * tailT + camera.x, y: p.from.y + (p.to.y - p.from.y) * tailT + camera.y };
-  ctx.strokeStyle = BONE;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(tail.x, tail.y);
-  ctx.lineTo(head.x, head.y);
-  ctx.stroke();
-  ctx.lineWidth = 1;
-  ctx.fillStyle = BONE;
-  ctx.fillRect(head.x - 1, head.y - 1, 3, 3);
-}
-
-function drawFloater(ctx: CanvasRenderingContext2D, f: FloaterView, camera: Camera): void {
-  ctx.globalAlpha = 1 - f.age;
-  ctx.font = 'bold 13px "Courier New", monospace';
-  ctx.textAlign = 'center';
-  ctx.lineJoin = 'round';
-  const x = f.pos.x + camera.x;
-  const y = f.pos.y + camera.y - f.age * 18;
-  ctx.strokeStyle = f.outline;
-  ctx.lineWidth = 3;
-  ctx.strokeText(f.text, x, y);
-  ctx.fillStyle = f.color;
-  ctx.fillText(f.text, x, y);
-  ctx.globalAlpha = 1;
-  ctx.textAlign = 'left';
-  ctx.lineWidth = 1;
-}
-
-export function drawScene(
-  ctx: CanvasRenderingContext2D,
-  scene: Scene,
-  camera: Camera,
-  background: HTMLCanvasElement,
-): void {
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(background, 0, 0);
-
-  for (let sum = 0; sum <= BOARD_COLS + BOARD_ROWS - 2; sum++) {
-    for (let x = Math.max(0, sum - (BOARD_ROWS - 1)); x <= Math.min(BOARD_COLS - 1, sum); x++) {
-      const y = sum - x;
-      if (scene.board[y]?.[x]) {
-        drawTile(ctx, scene.board, x, y, camera);
-      }
-    }
-  }
-
-  for (const key of scene.sanctified) {
-    const g = parseKey(key);
-    const s = toScreen(g);
-    diamondPath(ctx, s.x + camera.x, s.y + camera.y - tileRaise(scene.board, g.x, g.y));
-    ctx.globalAlpha = 0.3;
-    ctx.fillStyle = BRASS;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-
-  if (scene.showThreat) {
-    for (const [key, cover] of scene.threat) {
-      drawThreat(ctx, parseKey(key), camera, cover);
-    }
-  }
-  const movePending = scene.pendingPath !== null && scene.pendingPath.length > 0;
-  for (const key of scene.reachable) {
-    drawReachable(ctx, parseKey(key), camera, movePending ? 0.3 : 1);
-  }
-  drawTargetHighlights(ctx, scene, camera);
-  if (scene.intent) {
-    drawIntent(ctx, scene.intent, camera);
-  }
-  if (scene.pendingPath && scene.pendingPath.length > 0) {
-    drawPendingPath(ctx, scene.pendingPath, camera);
-  }
-
-  drawUnits(ctx, scene, camera);
-
-  for (const glow of scene.glows) {
-    drawGlow(ctx, glow, camera);
-  }
-  if (scene.ring) {
-    drawRing(ctx, scene.ring, camera);
-  }
-  if (scene.projectile) {
-    drawProjectile(ctx, scene.projectile, camera);
-  }
-  for (const floater of scene.floaters) {
-    drawFloater(ctx, floater, camera);
-  }
 }
