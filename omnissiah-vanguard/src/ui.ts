@@ -597,3 +597,181 @@ export interface RewardHandlers {
   onTake(cardId: string): void;
 }
 
+export function deckLabel(size: number, cap: number): string {
+  return `DECK ${size}/${cap}`;
+}
+
+export function setDeckLabel(size: number, cap: number): void {
+  requireElement('reward-deck').textContent = deckLabel(size, cap);
+}
+
+export function setHandDeckLabel(size: number, cap: number): void {
+  requireElement('hand-deck').textContent = deckLabel(size, cap);
+}
+
+function relicMarkup(relic: RelicDef): string {
+  return (
+    `<span class="namebar">` +
+    `<span class="name">${relic.name}</span>` +
+    `</span>` +
+    `<span class="kind"><i class="sigil" aria-hidden="true"></i>RELIC</span>` +
+    `<span class="emblem"><i class="medallion" aria-hidden="true"></i></span>` +
+    `<p class="blurb">${relic.blurb}</p>`
+  );
+}
+
+export function setRewardCards(choices: RewardChoice[], handlers: RewardHandlers, upgrades: UpgradeMap = {}): void {
+  const host = requireElement('reward-cards');
+  host.textContent = '';
+  watchCardArt(host);
+  for (const choice of choices) {
+    const el = document.createElement('div');
+    let rewardId: string;
+    if (choice.kind === 'relic') {
+      el.className = 'card reward relic';
+      el.innerHTML = relicMarkup(choice.relic);
+      rewardId = choice.relic.id;
+      attachTip(el, relicTip(choice.relic), rewardTipMinTop);
+    } else {
+      const kindLabel = cardKindLabel(choice.card);
+      const doctrineTag = cardDoctrineTag(choice.card)
+        ?? (choice.doctrine ? choice.doctrine.toUpperCase() : null);
+      const upgrade = upgradedCardView(choice.card, { upgrades });
+      el.className =
+        'card reward' +
+        (upgrade.sanctified ? ' sanctified' : '') +
+        (upgrade.tuned ? ' tuned' : '');
+      el.innerHTML = cardMarkup(choice.card, kindLabel, doctrineTag, upgrade, false, false, choice.card.cost);
+      el.style.setProperty(
+        '--doctrine-color',
+        doctrineColor(doctrineOf(choice.card.id) ?? (choice.doctrine as DoctrineId | null)),
+      );
+      rewardId = choice.card.id;
+      attachTip(el, cardTip(choice.card, kindLabel, doctrineTag, upgrade), rewardTipMinTop);
+    }
+    const take = document.createElement('button');
+    take.type = 'button';
+    take.textContent = 'TAKE';
+    take.addEventListener('click', () => handlers.onTake(rewardId));
+    el.appendChild(take);
+    host.appendChild(el);
+    settleCardArt(el);
+    if (rewardId) fitCardText(el);
+  }
+}
+
+export interface DeckEntry {
+  name: string;
+  count: number;
+  sanctified?: boolean;
+  tuned?: boolean;
+}
+
+export interface DeckGroup {
+  kind: CardKind;
+  entries: DeckEntry[];
+}
+
+export function deckGroups(deck: string[], defs: CardDef[], upgrades: UpgradeMap = {}): DeckGroup[] {
+  const counts = new Map<string, number>();
+  for (const id of deck) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return KIND_ORDER.map((kind) => ({
+    kind,
+    entries: defs
+      .filter((def) => def.kind === kind && counts.has(def.id))
+      .map((def) => {
+        const entry: DeckEntry = { name: def.name, count: counts.get(def.id)! };
+        if (upgradeBonus(upgrades, def.id) > 0) entry.sanctified = true;
+        if (upgrades[def.id] === 'tune') entry.tuned = true;
+        return entry;
+      }),
+  })).filter((group) => group.entries.length > 0);
+}
+
+export function synergyPayoff(id: DoctrineId): string {
+  switch (id) {
+    case 'sanctifier': return 'SANCTIFIED GROUND DEALS +3';
+    case 'lash-dancer': return 'RITES DEAL +1 DAMAGE';
+    case 'warden': return 'ARMOR EACH ROUND SCALES WITH WARDEN CARDS';
+    case 'skirmisher': return 'HAND SIZE 6';
+    case 'litanist': return 'STATUS APPLICATIONS GAIN +1 STACK';
+    case 'entropy-weaver': return 'ENDING A TURN BELOW HALF HP GRANTS 1 ARMOR';
+    case 'purgation': return 'CLEANSING EFFECTS ALSO WEAKEN 1';
+    case 'transcendent': return 'PAID HP CLEANSES 1 STACK';
+    case 'cantor': return '5TH CANTICLE GRANTS +1 ENERGY EACH ROUND';
+    case 'datasmith': return 'TURRETS STRIKE 1 TILE FURTHER';
+  }
+}
+
+export const DECK_SYNERGY_RULE =
+  'Four cards of one seal kindle its synergy; the spoils favor the dominant seal, drawing its aligned rites at 0.6 weight and every other rite at 0.4.';
+
+  export function synergyBlock(synergies: DoctrineId[]): string {
+    if (synergies.length === 0) return '';
+  return (
+    '<p class="deck-kind">ACTIVE SYNERGIES</p>' +
+    synergies
+      .map(
+        (id) =>
+          `<p class="deck-entry synergy-entry"><span class="synergy-doctrine">${id.toUpperCase()}</span>` +
+          ` - ${synergyPayoff(id)}</p>`,
+      )
+      .join('')
+  );
+}
+
+export function setDeckViewer(
+  deck: string[],
+  relics: string[],
+  upgrades: UpgradeMap = {},
+  fusedCards: CardDef[] = [],
+): void {
+  const relicSection = relics
+    .map((id) => RELICS[id])
+    .filter((relic) => relic !== undefined)
+    .map((relic) => `<p class="deck-entry">${relic.name}<span class="deck-blurb"> - ${wrapKeywords(relic.blurb)}</span></p>`)
+    .join('');
+  const groups = deckGroups(deck, [...CARDS, ...fusedCards], upgrades);
+  const markup =
+    (relicSection ? `<p class="deck-kind">RELICS</p>${relicSection}` : '') +
+    groups
+      .map(
+        (group) =>
+          `<p class="deck-kind">${group.kind.toUpperCase()}</p>` +
+          group.entries
+            .map((entry) =>
+              `<p class="deck-entry">${entry.name}${entry.count > 1 ? ` x${entry.count}` : ''}` +
+              (entry.sanctified ? '<span class="upgradetag sanctified">SANCTIFIED</span>' : '') +
+              (entry.tuned ? '<span class="upgradetag tuned">TUNED</span>' : '') +
+              `</p>`,
+            )
+            .join(''),
+      )
+      .join('') +
+    `<p class="deck-entry">${DECK_SYNERGY_RULE}</p>` +
+    synergyBlock(doctrineSynergies(deck));
+  requireElement('deck-viewer-list').innerHTML = markup;
+}
+
+export interface UpgradePickerState {
+  deck: string[];
+  upgrades: UpgradeMap;
+  selectedId: string | null;
+  kind: UpgradeKind | null;
+  tunesUsed: number;
+  tuneSlotsBonus: number;
+  fusedCards?: CardDef[];
+  parts?: number;
+  fusionCost?: number;
+  fusing?: boolean;
+  fusionFirstId?: string | null;
+}
+
+export interface UpgradePickerHandlers {
+  onSelect(cardId: string): void;
+  onKind(kind: UpgradeKind): void;
+  onConfirm(): void;
+  onBack(): void;
+  onLeave(): void;
+  onFuse?(): void;
+}
