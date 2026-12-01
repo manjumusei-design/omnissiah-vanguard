@@ -862,3 +862,164 @@ function drawReachable(
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
 }
+
+function drawReachRegion(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
+  const movePending = scene.pendingPath !== null && scene.pendingPath.length > 0;
+  const alpha = scene.explore ? 0.4 : movePending ? 0.3 : 1;
+  const seen = (key: string) => scene.fog === null || scene.fog.visible.has(key);
+  const drawn = (key: string) => {
+    const g = parseKey(key);
+    return tileDrawn(scene.board, scene.fog, scene.now, g.x, g.y);
+  };
+  const keys = [...scene.reachable].filter((key) => seen(key) && drawn(key));
+  strokeTileRegionBoundary(
+    ctx,
+    keys,
+    camera,
+    (g) => {
+      const key = `${g.x},${g.y}`;
+      return scene.reachable.has(key) && drawn(key);
+    },
+    BONE,
+    2,
+    alpha,
+  );
+  if (
+    scene.hoverTile !== null
+    && scene.reachable.has(`${scene.hoverTile.x},${scene.hoverTile.y}`)
+    && seen(`${scene.hoverTile.x},${scene.hoverTile.y}`)
+    && drawn(`${scene.hoverTile.x},${scene.hoverTile.y}`)
+  ) {
+    drawReachable(ctx, scene.hoverTile, camera, scene.explore && !movePending ? 0.85 : alpha);
+  }
+}
+
+function parseKey(key: string): GridPos {
+  const [xs, ys] = key.split(',');
+  return { x: Number(xs), y: Number(ys) };
+}
+
+function targetHighlightDrawn(scene: Scene, key: string): boolean {
+  if (scene.fog !== null && !scene.fog.visible.has(key)) return false;
+  const g = parseKey(key);
+  return tileDrawn(scene.board, scene.fog, scene.now, g.x, g.y);
+}
+
+function drawTargetHighlights(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
+  for (const key of scene.targetTiles) {
+    if (!targetHighlightDrawn(scene, key)) continue;
+    const s = toScreen(parseKey(key));
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = BRASS;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = BRASS;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+  for (const key of scene.targetEnemies) {
+    if (!targetHighlightDrawn(scene, key)) continue;
+    const s = toScreen(parseKey(key));
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+    ctx.globalAlpha = 0.4;
+    ctx.fillStyle = DEEP_RED;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = BONE;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+}
+
+function drawTutorialGlow(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera): void {
+  if (scene.tutorialGlow.length === 0) return;
+  const pulse = 0.28 + 0.1 * Math.sin((scene.now / 1200) * Math.PI * 2);
+  for (const tile of scene.tutorialGlow) {
+    const s = toScreen(tile);
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = BRASS;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = BRASS;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+}
+
+function drawTelegraph(
+  ctx: CanvasRenderingContext2D,
+  telegraph: Telegraph,
+  board: TileKind[][],
+  camera: Camera,
+  now: number,
+  seen: (key: string) => boolean,
+  colorblind: boolean,
+): void {
+  const pulse = 0.3 + 0.2 * Math.sin(now / 160);
+  for (const key of telegraph.tiles) {
+    if (!seen(key)) continue;
+    const g = parseKey(key);
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y - tileRaise(board, g.x, g.y);
+    if (colorblind) {
+      diamondPath(ctx, cx, cy);
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = COLORBLIND_THREAT_COLOR;
+      ctx.fill();
+      ctx.globalAlpha = 0.95;
+      ctx.strokeStyle = COLORBLIND_THREAT_COLOR;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      diamondPath(ctx, cx, cy, TILE_W * 0.45, TILE_H * 0.45);
+      ctx.stroke();
+      continue;
+    }
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = DEEP_RED;
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = DEEP_RED;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
+
+function drawCharges(
+  ctx: CanvasRenderingContext2D,
+  tiles: Set<string>,
+  board: TileKind[][],
+  camera: Camera,
+  now: number,
+  seen: (key: string) => boolean,
+): void {
+  const pulse = 0.3 + 0.2 * Math.sin(now / 160);
+  for (const key of tiles) {
+    if (!seen(key)) continue;
+    const g = parseKey(key);
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y - tileRaise(board, g.x, g.y);
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = BRASS;
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = BRASS;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    diamondPath(ctx, cx, cy, TILE_W * 0.45, TILE_H * 0.45);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
+

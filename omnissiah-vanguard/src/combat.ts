@@ -904,7 +904,7 @@ function planEnemy(cur: CombatState, enemy: Fighter, stasis: boolean): EnemyPlan
   return { movePath: approach(cur, enemy, stats), attackTarget: null };
 }
 
-export function planEnemyTurn(state: CombatState, enemy: Fighter): EnemyPlan {
+export function planEnemyTurn(state: CombatState, enemy: Fighter): EnemyPlan { 
   return planEnemy(state, enemy, state.stasisNext);
 }
 
