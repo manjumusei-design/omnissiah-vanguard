@@ -1170,3 +1170,141 @@ function applyPhaseLock(
   next.player.facing = facingFromDelta(target.pos.x - next.player.pos.x, target.pos.y - next.player.pos.y);
   return { state: next, events: [] };
 }
+
+function applyGasFilter(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'gasFilter' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  next.player.gasFilter = effect.turns;
+  return { state: next, events: [] };
+}
+
+function applyWaaghDampen(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'waaghDampen' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy || !ORK_TYPES.has(enemy.typeId)) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  target.waaghDampen = effect.turns;
+  next.player.facing = facingFromDelta(target.pos.x - next.player.pos.x, target.pos.y - next.player.pos.y);
+  return { state: next, events: [] };
+}
+
+function applyMomentumDenial(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'momentumDenial' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy || enemy.typeId !== 'ork-nob') return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  target.woundsDealt = 0;
+  next.player.facing = facingFromDelta(target.pos.x - next.player.pos.x, target.pos.y - next.player.pos.y);
+  const events: CombatEvent[] = [];
+  if (next.synergies.includes('purgation')) events.push(purgationWeaken(target));
+  return { state: next, events };
+}
+
+function nearestLivingEnemy(state: CombatState): Fighter | null {
+  let best: Fighter | null = null;
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue;
+    if (!best || chebyshev(enemy.pos, state.player.pos) < chebyshev(best.pos, state.player.pos)) {
+      best = enemy;
+    }
+  }
+  return best;
+}
+
+function applyCorruptionConversion(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'corruptionConversion' }>,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const stacks = statusStacks(state.player, 'corrupted');
+  const nearest = nearestLivingEnemy(state);
+  if (stacks === 0 || !nearest) return null;
+  const next = cloneState(state);
+  removeStatus(next.player, 'corrupted');
+  const events: CombatEvent[] = [{ type: 'status', unitId: 'player', status: 'corrupted' }];
+  const target = next.enemies.find((e) => e.id === nearest.id)!;
+  const damage = effect.perStack * stacks;
+  const wound = applyWound(next, target, damage, false, rng);
+  events.push(
+    { type: 'damage', unitId: target.id, amount: wound.dealt, killed: wound.killed },
+    ...wound.events,
+  );
+  if (next.synergies.includes('purgation') && target.hp > 0) events.push(purgationWeaken(target));
+  if (next.enemies.length === 0 || congregationVictory(next)) next.turn = 'won';
+  return { state: next, events };
+}
+
+function applyChoirCounterSong(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'choirCounterSong' }>,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const stacks = statusStacks(state.player, 'scrambled');
+  const hasLock = state.scrambledLocks.length > 0;
+  if (stacks === 0 && !hasLock) return null;
+  const next = cloneState(state);
+  if (hasLock) next.scrambledLocks = next.scrambledLocks.slice(1);
+  if (stacks > 0) consumeStatus(next.player, 'scrambled');
+  const events: CombatEvent[] = [{ type: 'status', unitId: 'player', status: 'scrambled' }];
+  if (stacks === 0) return { state: next, events };
+  const damage = effect.perStack * stacks;
+  for (const snapshot of state.enemies) {
+    if (snapshot.hp <= 0) continue;
+    const enemy = next.enemies.find((e) => e.id === snapshot.id)!;
+    const wound = applyWound(next, enemy, damage, false, rng);
+    events.push(
+      { type: 'damage', unitId: enemy.id, amount: wound.dealt, killed: wound.killed },
+      ...wound.events,
+    );
+    if (next.synergies.includes('purgation') && enemy.hp > 0) events.push(purgationWeaken(enemy));
+  }
+  if (next.enemies.length === 0 || congregationVictory(next)) next.turn = 'won';
+  return { state: next, events };
+}
+
+function applyGainParts(
+  state: CombatState,
+  effect: Extract<CardEffect, {kind: 'gainParts' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  return { state: cloneState(state), events: [{ type: 'parts', amount: effect.amount }] };
+}
+
+function applyDebtLedger(state: CombatState): { state: CombatState; events: CombatEvent[] } | null {
+  if (state.crusade !== 'litany-of-debt') return null;
+  const next = cloneState(state);
+  next.debtDiscount = 1;
+  return { state: next, events: [] };
+}
+
+function applyCleanseSelf(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'cleanseSelf' } >,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  const events: CombatEvent[] = [];
+  for (let i = 0; i < effect.stacks && hasStatus(next.player, 'corrupted'); i++) {
+    consumeStatus(next.player, 'corrupted');
+    events.push({ type: 'status', unitId: 'player', status: 'corrupted' });
+  }
+  return { state: next, events };
+}
+
+function applyTurretBattery(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'turretBattery' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  next.turretBattery += effect.bonus;
+  return { state: next, events: [] };
+}
+
