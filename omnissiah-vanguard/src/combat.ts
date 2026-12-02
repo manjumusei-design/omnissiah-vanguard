@@ -1673,3 +1673,356 @@ export function forecastCastDamage(
   if (!found) return null;
   return { base, total, rear };
 }
+
+function applySanctify(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'sanctify' }>,
+  targetTile: GridPos | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  let centers: GridPos[];
+  let directedTile: GridPos | null = null;
+  if (effect.shape === 'tile') {
+    if (!targetTile) return null;
+    if (chebyshev(state.player.pos, targetTile) > castRange(state, effect.range)) return null;
+    if (isBlocked(state.board, targetTile.x, targetTile.y)) return null;
+    centers = [targetTile];
+    directedTile = targetTile;
+  } else {
+    centers = tilesWithin(state.player.pos, effect.range);
+  }
+  const next = cloneState(state);
+  if (directedTile
+    && (directedTile.x !== state.player.pos.x || directedTile.y !== state.player.pos.y)) {
+    next.player.facing = facingFromDelta(
+      directedTile.x - state.player.pos.x,
+      directedTile.y - state.player.pos.y,
+    );
+  }
+  const events: CombatEvent [] = [];
+  for (const tile of centers) {
+    if (isBlocked(state.board, tile.x, tile.y)) continue;
+    const key = tileKey(tile.x, tile.y);
+    if (next.sanctified.includes(key)) continue;
+    next.sanctified.push(key);
+    events.push({ type: 'tile', key, kind: 'sanctify' });
+  }
+  if (events.length === 0) return null;
+  return { state: next, events };
+}
+
+function applySummonTurret(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'summonTurret' }>,
+  targetTile: GridPos | null,
+  cantorHeal?: number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  if (!targetTile) return null;
+  if (state.turrets.length + 1 > TURRET_CAP) return null;
+  if (chebyshev(state.player.pos, targetTile) > castRange(state, effect.placeRange ?? TURRET_PLACE_RANGE)) return null;
+  if (!isTileFree(state, targetTile)) return null;
+  const next = cloneState(state);
+  if (targetTile.x !== next.player.pos.x || targetTile.y !== next.player.pos.y) {
+    next.player.facing = facingFromDelta(targetTile.x - next.player.pos.x, targetTile.y - next.player.pos.y);
+  }
+  const turret: Turret = cantorHeal === undefined
+    ? { id: `turret-${next.turrets.length + 1}`, pos: { ...targetTile } }
+    : { id: `turret-${next.turrets.length + 1}`, pos: { ...targetTile }, cantorHeal };
+  next.turrets.push(turret);
+  return { state: next, events: [{ type: 'summon', unitId: turret.id, pos: { ...turret.pos } }] };
+}
+
+function applyTurretConqueror(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'turretConqueror' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  next.turretFightBonus += effect.bonus;
+  return { state: next, events: [] };
+}
+
+function applyTurretProtector(state: CombatState): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  next.turretDoubleFire = true;
+  return { state: next, events: [] };
+}
+
+function applyTurretVerdict(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'turretVerdict' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  return applyDamageEffect(
+    state,
+    {
+      kind: 'damage',
+      amount: effect.amount + state.turrets.length,
+      range: effect.range,
+      los: effect.los,
+      shape: 'single',
+    },
+    targetUnitId,
+    rng,
+  );
+}
+
+function applyPull(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'pull' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = targetUnitId
+    ? state.enemies.find((e) => e.id === targetUnitId && e.hp > 0)
+    : undefined;
+  if (!enemy) return null;
+  if (enemy.typeId === 'sentinel') return null;
+  if (chebyshev(state.player.pos, enemy.pos) > castRange(state, effect.range)) return null;
+  if (!losClear(state.board, state.player.pos, enemy.pos)) return null;
+
+  const next = cloneState(state);
+  const pulled = next.enemies.find((e) => e.id === enemy.id)!;
+  return { state: next, events: pullToward(next, pulled, next.player.pos, pushDistance(state, effect.distance)) };
+}
+
+function pushDistance(state: CombatState, base: number): number {
+  return base + (state.floorModifier === 'gravOff' ? 1 : 0);
+}
+
+function pullToward(state: CombatState, enemy: Fighter, toward: GridPos, distance: number): CombatEvent[] {
+  const path: GridPos[] = [];
+  for (let step = 0; step < distance; step++) {
+    const delta = dominantStep(toward.x - enemy.pos.x, toward.y - enemy.pos.y);
+    const dest = { x: enemy.pos.x + delta.x, y: enemy.pos.y + delta.y };
+    if (!isTileFree(state, dest)) break;
+    enemy.facing = facingFromDelta(delta.x, delta.y);
+    enemy.pos = dest;
+    path.push({ ...dest });
+  }
+  if (path.length === 0) return [];
+  return [{ type: 'move', unitId: enemy.id, path }];
+}
+
+export function canMoveStep(state: CombatState, distance: number, target: GridPos): boolean {
+  const dist = chebyshev(state.player.pos, target);
+  if (dist < 1 || dist > distance) return false;
+  if (!isTileFree(state, target)) return false;
+  if (dist === 1) return true;
+  const occupied = [
+    ...state.enemies.filter((e) => e.hp > 0).map((e) => e.pos),
+    ...state.turrets.map((t) => t.pos),
+  ];
+  return reach(state.board, state.player.pos, distance, occupied)
+    .some((p) => p.x === target.x && p.y === target.y);
+}
+
+function applyMoveStep(
+  state: CombatState,
+  distance: number,
+  targetTile: GridPos | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  if (!targetTile) return null;
+  if (!canMoveStep(state, distance, targetTile)) return null;
+  const next = cloneState(state);
+  next.player.pos = { ...targetTile };
+  next.player.facing = facingFromDelta(targetTile.x - state.player.pos.x, targetTile.y - state.player.pos.y);
+  return { state: next, events: [{ type: 'move', unitId: 'player', path: [{ ...targetTile }] }] };
+}
+
+function applyTimedHazard(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'timedHazard' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = targetUnitId
+    ? state.enemies.find((e) => e.id === targetUnitId && e.hp > 0)
+    : undefined;
+  if (!enemy) return null;
+  if (chebyshev(state.player.pos, enemy.pos) > castRange(state, effect.range)) return null;
+  if (!losClear(state.board, state.player.pos, enemy.pos)) return null;
+  const burnTile = { ...enemy.pos };
+  const key = tileKey(burnTile.x, burnTile.y);
+  if (isBlocked(state.board, burnTile.x, burnTile.y)) return null;
+  if (tileAt(state.board, burnTile) === 'hazard') return null;
+  if (state.timedHazards.some((h) => h.tile === key)) return null;
+
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  const result = strike(
+    next,
+    target,
+    { kind: 'damage', amount: effect.damage, range: effect.range, los: true, shape: 'single' },
+    rng,
+  );
+  result.state.timedHazards.push({ tile: key, turnsLeft: effect.turns });
+  result.events.push({ type: 'hazardIgnite', tile: key });
+  return result;
+}
+
+function applyWeaken(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'weaken' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = targetUnitId
+    ? state.enemies.find((e) => e.id === targetUnitId && e.hp > 0)
+    : undefined;
+  if (!enemy) return null;
+  if (chebyshev(state.player.pos, enemy.pos) > castRange(state, effect.range)) return null;
+  if (!losClear(state.board, state.player.pos, enemy.pos)) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  for (let i = 0; i < effect.amount + litanistBonus(next); i++) {
+    applyStatus(target, 'weakened', 1);
+  }
+  next.player.facing = facingFromDelta(enemy.pos.x - next.player.pos.x, enemy.pos.y - next.player.pos.y);
+  return { state: next, events: [{ type: 'status', unitId: target.id, status: 'weakened' }] };
+}
+
+function applyImplode(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'implode' }>,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  let cur = cloneState(state);
+  const events: CombatEvent[] = [];
+  for (const snapshot of state.enemies) {
+    if (snapshot.hp <= 0) continue;
+    const enemy = cur.enemies.find((e) => e.id === snapshot.id);
+    if (!enemy) continue;
+    if (enemy.typeId !== 'sentinel') {
+      events.push(...pullToward(cur, enemy, cur.player.pos, pushDistance(state, 1)));
+    }
+    const result = resolveAttack(cur, cur.player, enemy, effect.damage, rng);
+    cur = result.state;
+    events.push(...result.events);
+  }
+  return { state: cur, events };
+}
+
+function applyGravWell(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'gravWell' }>,
+  targetTile: GridPos | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  if (!targetTile) return null;
+  if (isBlocked(state.board, targetTile.x, targetTile.y)) return null;
+  if (chebyshev(state.player.pos, targetTile) > castRange(state, effect.range)) return null;
+  const next = cloneState(state);
+  next.gravWell = { center: { ...targetTile }, turnsLeft: effect.turns };
+  if (targetTile.x !== next.player.pos.x || targetTile.y !== next.player.pos.y) {
+    next.player.facing = facingFromDelta(
+      targetTile.x - next.player.pos.x,
+      targetTile.y - next.player.pos.y,
+    );
+  }
+  return { state: next, events: [] };
+}
+
+function weakenCount(fighter: Fighter): number {
+  return statusStacks(fighter, 'weakened');
+}
+
+function volleyBonus(state: CombatState, attacker: Fighter): number {
+  if (attacker.typeId !== 'fire-warrior') return 0;
+  const packed = state.enemies.some(
+    (e) => e.hp > 0 && e.id !== attacker.id && e.typeId === 'fire-warrior'
+      && chebyshev(e.pos, attacker.pos) === 1,
+  );
+  return packed ? VOLLEY_BONUS : 0;
+}
+
+export const BRAND_DAMAGE_BONUS = 1;
+
+function takeBrand(state: CombatState, enemy: Fighter): number {
+  if (!hasStatus(enemy, 'branded')) return 0;
+  removeStatus(enemy, 'branded');
+  return BRAND_DAMAGE_BONUS;
+}
+
+const MARKERLIGHT_TYPES: ReadonlySet<Fighter['typeId']> = new Set([
+  'fire-warrior',
+  'gun-drone',
+  'xv8-crisis-suit',
+  'tau-pathfinder',
+]);
+
+export const MARKERLIGHT_BONUS = 1;
+const SPYDER_SUMMON_EVERY = 2;
+const DEATHMARK_CRITICAL = 2;
+const WAAGH_HORDE = 2;
+export const WAAGH_BONUS = 1;
+export const NOB_MOMENTUM_CAP = 3;
+const ORK_TYPES: ReadonlySet<string> = new Set(ORK_IDS);
+const CANTOR: EnemyTypeId = 'possessed-cantor';
+const CANTOR_SCREAM_RANGE = 3;
+const CANTOR_SUMMON_EVERY = 3;
+const SPAWN_REGENERATION = 1;
+const CORRUPT_ON_HIT: ReadonlySet<string> = new Set(['corrupted-servitor', CANTOR]);
+const SCRAMBLE_ON_HIT: ReadonlySet<string> = new Set(['heretek-husk']);
+const CHAOS_STATUS_TYPES: ReadonlySet<string> = new Set(CHAOS_IDS);
+
+function markerlightBonus(state: CombatState, attacker: Fighter): number {
+  if (!MARKERLIGHT_TYPES.has(attacker.typeId)) return 0;
+  const networked = state.enemies.some((e) => e.hp > 0 && e.typeId === 'tau-pathfinder');
+  return networked ? MARKERLIGHT_BONUS : 0;
+}
+
+function zealotBonus(state: CombatState, enemy: Fighter): number {
+  if (enemy.affix !== 'zealot-protocol') return 0;
+  const pack = state.enemies.filter((e) => e.hp > 0 && e.id !== enemy.id).length;
+  return Math.min(ZEALOT_DAMAGE_CAP, pack);
+}
+
+function waaghBonus(state: CombatState, enemy: Fighter): number {
+  if (enemy.typeId !== 'ork-boy') return 0;
+  if (hasRelicHook(state.relics, 'waaghImmune')) return 0;
+  if ((enemy.waaghDampen ?? 0) > 0) return 0;
+  const horde = state.enemies.filter((e) => e.hp > 0 && ORK_TYPES.has(e.typeId)).length;
+  return horde >= WAAGH_HORDE ? WAAGH_BONUS : 0;
+}
+
+function momentumBonus(enemy: Fighter): number {
+  if (enemy.typeId !== 'ork-nob') return 0;
+  return Math.min(enemy.woundsDealt ?? 0, NOB_MOMENTUM_CAP);
+}
+
+function orkBloodSpilled(state: CombatState): boolean {
+  return ORK_IDS.some((id) => (state.killsByType[id] ?? 0) > 0);
+}
+
+function chaosOnHitStatus(state: CombatState, enemy: Fighter, landed: boolean): CombatEvent[] {
+  if (state.player.hp <= 0) return [];
+  if (CORRUPT_ON_HIT.has(enemy.typeId)) {
+    if (hasRelicHook(state.relics, 'corruptedImmune')) return [];
+    applyStatus(state.player, 'corrupted', 1);
+    return [{ type: 'status', unitId: 'player', status: 'corrupted' }];
+  }
+  if (SCRAMBLE_ON_HIT.has(enemy.typeId)) {
+    if (!landed) return [];
+    applyStatus(state.player, 'scrambled', 1);
+    return [{ type: 'status', unitId: 'player', status: 'scrambled' }];
+  }
+  return [];
+}
+
+function memetoArmed(enemy: Fighter): boolean {
+  return enemy.typeId === 'deathmark' && hasStatus(enemy, 'marked');
+}
+
+function enemyStrikeDamage(state: CombatState, enemy: Fighter, markedBonus = 0): number {
+  const stats = enemyStats(enemy.typeId);
+  const damage = Math.max(
+    0,
+    stats.attackDamage + (enemy.elite === true ? ELITE_DAMAGE_BONUS : 0)
+      + volleyBonus(state, enemy)
+      + markerlightBonus(state, enemy)
+      + zealotBonus(state, enemy)
+      + waaghBonus(state, enemy)
+      + momentumBonus(enemy)
+      + markedBonus
+      + (hasStatus(enemy, 'branded') ? BRAND_DAMAGE_BONUS : 0)
+      - weakenCount(enemy),
+  );
+  return mementoArmed(enemy) ? damage * DEATHMARK_CRITICAL : damage;
+}
