@@ -2026,3 +2026,427 @@ function enemyStrikeDamage(state: CombatState, enemy: Fighter, markedBonus = 0):
   );
   return mementoArmed(enemy) ? damage * DEATHMARK_CRITICAL : damage;
 }
+
+function gasTrailTiles(state: CombatState, enemy: Fighter, path: GridPos[]): string[] {
+  if (enemy.affix !== 'gas-vents') return [];
+  const trail: string[] = [];
+  for (const tile of [enemy.pos, ...path.slice(0, -1)]) {
+    const key = tileKey(tile.x, tile.y);
+    if (!state.timedHazards.some((h) => h.tile === key)) trail.push(key);
+  }
+  return trail;
+}
+
+export interface AttackOptions {
+  ignoreArmor?: boolean;
+  ignoreRear?: boolean;
+  pierceShield?: boolean;
+}
+
+export function resolveAttack(
+  state: CombatState,
+  attacker: Fighter,
+  target: Fighter,
+  base: number,
+  rng: () => number = Math.random,
+  opts: AttackOptions = {},
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  const attackerRef = findFighter(next, attacker.id);
+  const targetRef = findFighter(next, target.id);
+  if (!attackerRef || !targetRef || attackerRef.hp <= 0 || targetRef.hp <= 0) {
+    return { state, events: [] };
+  }
+
+  let actualTarget = targetRef;
+
+  if (actualTarget.pos.x !== attackerRef.pos.x || actualTarget.pos.y !== attackerRef.pos.y) {
+    attackerRef.facing = facingFromDelta(
+      actualTarget.pos.x - attackerRef.pos.x,
+      actualTarget.pos.y - attackerRef.pos.y,
+    );
+  }
+
+  const rear = actualTarget.typeId !== 'sentinel'
+    && opts.ignoreRear !== true
+    && isRear(attackerRef.pos, actualTarget);
+  let damage = Math.floor(base * (rear ? REAR_MULTIPLIER : 1));
+  if (
+    attackerRef.id === 'player'
+    && next.sanctified.includes(tileKey(attackerRef.pos.x, attackerRef.pos.y))
+  ) {
+    damage += SANCTIFIED_BONUS
+      + (next.synergies.includes('sanctifier') ? 1 : 0)
+      + (hasRelicHook(next.relics, 'formulaBonus+1') ? 1 : 0);
+  }
+  if (attackerRef.id === 'player') {
+    if (next.stance === 'zealot') damage += 1;
+    if (next.stance === 'aegis') damage = Math.max(0, damage - 1);
+  }
+  const wound = applyWound(next, actualTarget, damage, opts.ignoreArmor ?? false, rng, opts);
+  if (wound.killed && attackerRef.id === 'player' && hasRelicHook(next.relics, 'killHeal2')) {
+    next.player.hp = Math.min(playerMaxHp(next), next.player.hp + KILL_HEAL);
+  }
+  const entropicHit = attackerRef.id === 'player'
+    && actualTarget.id !== 'player'
+    && actualTarget.hp > 0
+    && hasRelicHook(next.relics, 'entropicOnHit');
+  if (entropicHit) applyStatus(actualTarget, 'entropic', 1);
+  resolveFightOutcome(next);
+  const events: CombatEvent[] = [{
+    type: 'attack',
+    attackerId: attackerRef.id,
+    targetId: actualTarget.id,
+    from: { ...attackerRef.pos },
+    damage: wound.dealt,
+    rear,
+    killed: wound.killed,
+    ...woundNotes(wound),
+  }, ...wound.events];
+  if (entropicHit) events.push({ type: 'status', unitId: actualTarget.id, status: 'entropic' });
+  return { state: next, events };
+}
+
+function rustNotes(stacks: number): { rust?: number } {
+  return stacks > 0 ? { rust: stacks } : {};
+}
+
+function woundNotes(wound: { dealt: number; absorbed: number; nominal: number; mirrored?: boolean }): {
+  absorbed?: number;
+  nominal?: number;
+  mirrored?: boolean;
+} {
+  return {
+    ...(wound.absorbed > 0 ? { absorbed: wound.absorbed } : {}),
+    ...(wound.nominal > wound.dealt ? { nominal: wound.nominal } : {}),
+    ...(wound.mirrored === true ? { mirrored: true } : {}),
+  };
+}
+
+function necrodermisAbsorb(target: Fighter, damage: number): number {
+  if (target.affix !== 'necrodermis' || (target.affixShield ?? 0) <= 0) return damage;
+  target.affixShield = (target.affixShield ?? 0) - 1;
+  return Math.ceil(damage / 2);
+}
+
+function applyWound(
+  state: CombatState,
+  target: Fighter,
+  damage: number,
+  ignoreArmor: boolean,
+  rng: () => number = Math.random,
+  opts: { pierceShield?: boolean } = {},
+): { killed: boolean; events: CombatEvent[]; mirrored?: boolean; dealt: number; absorbed: number; nominal: number } {
+  if (hasStatus(target, 'veiled')) {
+    consumeStatus(target, 'veiled');
+    return { killed: false, events: [], mirrored: true, dealt: 0, absorbed: 0, nominal: damage };
+  }
+  const struck = opts.pierceShield === true ? damage : necrodermisAbsorb(target, damage);
+  const absorbed = ignoreArmor ? 0 : Math.min(target.armor, struck);
+  target.armor -= absorbed;
+  const hpBefore = target.hp;
+  target.hp = Math.max(0, target.hp - (struck - absorbed));
+  if (target.typeId === 'congregation-core' && target.hp < hpBefore) {
+    state.congregationCoreWounded = true;
+  }
+  const events: CombatEvent[] = [];
+  const killed = target.hp === 0;
+  if (killed && target.id !== 'player') reapEnemy(state, target, events, rng);
+  return { killed, events, dealt: struck - absorbed, absorbed, nominal: damage };
+}
+
+function congregationVictory(state: CombatState): boolean {
+  const chorusPresent = state.enemies.some(
+    (e) => e.typeId === 'congregation-core' || e.typeId === 'congregation-satellite',
+  );
+  if (!chorusPresent) return false;
+  return !state.enemies.some((e) => e.typeId === 'congregation-core' && e.hp > 0);
+}
+
+function resolveFightOutcome(state: CombatState): void {
+  if (state.player.hp <= 0) state.turn = 'lost';
+  else if (state.enemies.length === 0 || congregationVictory(state)) state.turn = 'won';
+}
+
+function countKill(state: CombatState, typeId: Fighter['typeId']): void {
+  const id = typeId as EnemyTypeId;
+  state.killsByType[id] = (state.killsByType[id] ?? 0) + 1;
+  if (id === 'scarab') {
+    state.killsByType['scarab-half'] = (state.killsByType['scarab-half'] ?? 0) + 1;
+  } else if (id === 'scarab-half') {
+    state.killsByType['scarab'] = (state.killsByType['scarab'] ?? 0) + 1;
+  }
+}
+
+function partsEvent(dead: Fighter): CombatEvent {
+  return { type: 'parts', amount: dead.elite === true ? PARTS_PER_ELITE : PARTS_PER_KILL };
+}
+
+function reapEnemy(state: CombatState, dead: Fighter, events: CombatEvent[], rng: () => number): void {
+  if (dead.typeId === 'congregation-core') {
+    state.enemies = state.enemies.filter((e) => e.id !== dead.id);
+    state.kills += 1;
+    countKill(state, dead.typeId);
+    events.push(partsEvent(dead));
+    state.pendingTelegraph = null;
+    state.pendingEchoes = [];
+    return;
+  }
+  if (dead.typeId === 'congregation-satellite') {
+    state.pendingEchoes = state.pendingEchoes.filter((e) => e.casterId !== dead.id);
+    if (dead.reanimated === true || state.congregationCoreWounded === true) {
+      state.enemies = state.enemies.filter((e) => e.id !== dead.id);
+      state.kills += 1;
+      countKill(state, dead.typeId);
+      events.push(partsEvent(dead));
+      return;
+    }
+    const fallen = state.enemies.find((e) => e.id === dead.id)!;
+    fallen.hp = 0;
+    fallen.reassembling = true;
+    fallen.reassemblyTurns = REASSEMBLY_CYCLES;
+    fallen.statuses = [];
+    return;
+  }
+  if (dead.typeId === 'sentinel') {
+    events.push({ type: 'parts', amount: SENTINEL_PARTS });
+    for (const legion of state.enemies) {
+      countKill(state, legion.typeId);
+      if (legion.typeId !== 'sentinel') events.push(partsEvent(legion));
+    }
+    state.kills += state.enemies.length;
+    state.enemies = [];
+    state.pendingTelegraph = null;
+    return;
+  }
+  if (dead.commander === true) {
+    state.enemies = state.enemies.filter((e) => e.id !== dead.id);
+    state.kills += 1;
+    countKill(state, dead.typeId);
+    events.push(partsEvent(dead));
+    if (state.pendingTelegraph?.owner === 'commander') state.pendingTelegraph = null;
+    for (const escort of state.enemies) {
+      if (escort.typeId !== 'gun-drone') continue;
+      state.kills += 1;
+      countKill(state, escort.typeId);
+      events.push(partsEvent(escort));
+    }
+    state.enemies = state.enemies.filter((e) => e.typeId !== 'gun-drone');
+    return;
+  }
+  if (
+    REAPABLE_TYPES.has(dead.typeId)
+    && dead.reanimated !== true
+    && rng() < REANIMATE_CHANCE
+  ) {
+    const ref = state.enemies.find((e) => e.id === dead.id)!;
+    ref.reanimated = true;
+    ref.statuses = [];
+    ref.hp = Math.max(
+      REANIMATE_MIN_HP,
+      Math.floor(enemyMaxHp(ref.typeId as EnemyTypeId, ref.elite === true) / 2),
+    );
+    ref.pos = reassemblyPos(state, ref.pos);
+    ref.facing = facingFromDelta(state.player.pos.x - ref.pos.x, state.player.pos.y - ref.pos.y);
+    events.push({ type: 'reassemble', unitId: ref.id, pos: { ...ref.pos }, hp: ref.hp });
+    return;
+  }
+  state.enemies = state.enemies.filter((e) => e.id !== dead.id);
+  state.kills += 1;
+  countKill(state, dead.typeId);
+  events.push(partsEvent(dead));
+  if (
+    dead.typeId === 'tau-pathfinder'
+    && !state.enemies.some((e) => e.hp > 0 && e.typeId === 'tau-pathfinder')
+  ) {
+    removeStatus(state.player, 'marked');
+  }
+  if (
+    dead.typeId === 'xv8-crisis-suit'
+    && (state.pendingTelegraph?.pattern === 'barrage' || state.pendingTelegraph?.owner === 'commander')
+  ) {
+    state.pendingTelegraph = null;
+  }
+  if (dead.typeId === CANTOR && state.pendingTelegraph?.pattern === 'scream') {
+    state.pendingTelegraph = null;
+  }
+  if (dead.typeId === 'scarab') fissionScarab(state, dead, events);
+}
+
+function freeAdjacentTiles(state: CombatState, center: GridPos): GridPos[] {
+  const free: GridPos[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const tile = { x: center.x + dx, y: center.y + dy };
+      if (isTileFree(state, tile)) free.push(tile);
+    }
+  }
+  return free.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+function tilesClearOfPriest(state: CombatState, candidates: GridPos[]): GridPos[] {
+  const clear = candidates.filter((t) => chebyshev(t, state.player.pos) >= SPAWN_CLEARANCE);
+  return clear.length > 0 ? clear : candidates;
+}
+
+function freeBoardTiles(state: CombatState): GridPos[] {
+  const tiles: GridPos[] = [];
+  for (let y = 0; y < state.board.length; y++) {
+    for (let x = 0; x < state.board[y]!.length; x++) {
+      const pos = { x, y };
+      if (isTileFree(state, pos)) tiles.push(pos);
+    }
+  }
+  return tiles;
+}
+
+function reassemblyPos(state: CombatState, from: GridPos): GridPos {
+  if (chebyshev(from, state.player.pos) >= SPAWN_CLEARANCE) return from;
+  const clear = freeBoardTiles(state)
+    .filter((t) => chebyshev(t, state.player.pos) >= SPAWN_CLEARANCE)
+    .sort((a, b) => chebyshev(a, from) - chebyshev(b, from) || a.y - b.y || a.x - b.x);
+  return clear[0] ?? from;
+}
+
+function spawnEnemy(state: CombatState, typeId: EnemyTypeId, pos: GridPos): CombatEvent {
+  const unitId = `e${state.nextUnitId}`;
+  state.nextUnitId += 1;
+  state.enemies.push({
+    id: unitId,
+    typeId,
+    pos: { ...pos },
+    hp: ENEMY_TYPES[typeId].maxHp,
+    facing: facingFromDelta(state.player.pos.x - pos.x, state.player.pos.y - pos.y),
+    armor: 0,
+    statuses: [],
+    reanimated: false,
+  });
+  return { type: 'spawn', typeId, unitId, pos: { ...pos } };
+}
+
+function fissionScarab(state: CombatState, dead: Fighter, events: CombatEvent[]): void {
+  const fragmentHp = hasRelicHook(state.relics, 'fragmentHp1')
+    ? 1
+    : ENEMY_TYPES['scarab-half'].maxHp;
+  for (const tile of tilesClearOfPriest(state, freeAdjacentTiles(state, dead.pos)).slice(0, 2)) {
+    const unitId = `e${state.nextUnitId}`;
+    state.nextUnitId += 1;
+    state.enemies.push({
+      id: unitId,
+      typeId: 'scarab-half',
+      pos: { ...tile },
+      hp: fragmentHp,
+      facing: facingFromDelta(state.player.pos.x - tile.x, state.player.pos.y - tile.y),
+      armor: 0,
+      statuses: [],
+    });
+    events.push({ type: 'spawn', typeId: 'scarab-half', unitId, pos: { ...tile } });
+  }
+}
+
+export function applyBoardMutation(
+  board: TileKind[][],
+  event: Extract<CombatEvent, { type: 'boardMutate' }>,
+): void {
+  for (const key of event.tiles) {
+    const [xs, ys] = key.split(',');
+    const row = board[Number(ys)];
+    if (row && row[Number(xs)] === 'floor') row[Number(xs)] = 'hazard';
+  }
+}
+
+function collapseMutation(state: CombatState, rng: () => number): string | null {
+  if (state.floorModifier !== 'collapse' || state.turnCount % COLLAPSE_CADENCE !== 0 ) return null;
+  const live = state.enemies.filter((e) => e.hp > 0);
+  const occupied = new Set(
+    [state.player, ...live].map((f) => tileKey(f.pos.x, f.pos.y))
+      .concat(state.turrets.map((t) => tileKey(t.pos.x, t.pos.y))),
+  );
+  const room = reach(state.board, state.player.pos, Infinity, [
+    state.player.pos,
+    ...live.map((e) => e.pos),
+    ...state.turrets.map((t) => t.pos),
+  ]);
+  const candidates = room
+    .filter((p) => tileAt(state.board, p) === 'floor' && !occupied.has(tileKey(p.x, p.y)))
+    .map((p) => tileKey(p.x, p.y));
+  if (candidates.length === 0) return null;
+  return candidates[Math.floor(rng() * candidates.length)]!;
+}
+
+export function damageEnemy(
+  state: CombatState,
+  unitId: string,
+  amount: number,
+  rng: () => number = Math.random,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === unitId && e.hp > 0);
+  if (!target) return { state, events: [] };
+  const wound = applyWound(next, target, amount, true, rng);
+  const events: CombatEvent[] = [
+    { type: 'damage', unitId, amount: wound.dealt, killed: wound.killed },
+    ...wound.events,
+  ];
+  resolveFightOutcome(next);
+  return { state: next, events };
+}
+
+function nearestTurretTarget(state: CombatState, from: GridPos): Fighter | null {
+  let best: Fighter | null = null;
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue;
+    if (chebyshev(enemy.pos, from) > turretRange(state)) continue;
+    if (!losClear(state.board, from, enemy.pos)) continue;
+    if (!best || betterCandidate(enemy.pos, best.pos, from) === enemy.pos) best = enemy;
+  }
+  return best;
+}
+
+function activateTurrets(
+  state: CombatState,
+  events: CombatEvent[],
+  rng: () => number,
+): CombatState {
+  let cur = state;
+  const passCount = cur.turretDoubleFire ? 2 : 1;
+  for (let pass = 0; pass < passCount; pass++) {
+    if (cur.enemies.length === 0) break;
+    for (const turret of cur.turrets) {
+      if (turret.cantorHeal !== undefined) {
+        if (cur.player.hp * 2 >= playerMaxHp(cur)) continue;
+        const healed = cloneState(cur);
+        const amount = Math.min(playerMaxHp(healed) - healed.player.hp, turret.cantorHeal);
+        healed.player.hp += amount;
+        if (amount > 0) events.push({ type: 'repair', unitId: 'player', amount });
+        cur = healed;
+        continue;
+      }
+      const target = nearestTurretTarget(cur, turret.pos);
+      if (!target) continue;
+      const next = cloneState(cur);
+      const victim = next.enemies.find((e) => e.id === target.id)!;
+      const wound = applyWound(next, victim, turretDamage(next), false, rng);
+      if (wound.killed && hasRelicHook(next.relics, 'killHeal2')) {
+        next.player.hp = Math.min(playerMaxHp(next), next.player.hp + KILL_HEAL);
+      }
+      const tithe: CombatEvent[] = wound.killed && hasRelicHook(next.relics, 'turretParts')
+        ? [{ type: 'parts', amount: 1 }]
+        : [];
+      events.push({
+        type: 'attack',
+        attackerId: turret.id,
+        targetId: victim.id,
+        from: { ...turret.pos },
+        damage: wound.dealt,
+        rear: false,
+        killed: wound.killed,
+        strike: 'turret',
+      }, ...tithe, ...wound.events);
+      cur = next;
+      if (cur.enemies.length === 0) break;
+    }
+  }
+  return cur;
+}
