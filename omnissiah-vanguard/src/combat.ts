@@ -1308,3 +1308,368 @@ function applyTurretBattery(
   return { state: next, events: [] };
 }
 
+function applyCanticleStrike(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'canticleStrike' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  return applyDamageEffect(
+    state,
+    {
+      kind: 'damage',
+      amount: effect.amount + state.canticlesCast,
+      range: effect.range,
+      los: effect.los,
+      shape: 'single',
+    },
+    targetUnitId,
+    rng,
+  );
+}
+
+function applyCanticleWard(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'canticleWard' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  next.player.armor += effect.amount + state.canticlesCast;
+  return { state: next, events: [] };
+}
+
+function applyCanticleSanctify(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'canticleSanctify' }>,
+  targetTile: GridPos | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  return applySanctify(
+    state,
+    { kind: 'sanctify', shape: 'tile', range: effect.range + Math.floor(state.canticlesCast / 2) },
+    targetTile,
+  );
+}
+
+function applyRaiseChoir(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'raiseChoir' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  next.canticlesCast += effect.amount;
+  return { state: next, events: [] };
+}
+
+function litanistBonus(state: CombatState): number {
+  return state.synergies.includes('litanist') ? 1 : 0;
+}
+
+function reachableEnemy(
+  state: CombatState,
+  effect: { range: number; los: boolean },
+  targetUnitId: string | null,
+): Fighter | null {
+  const enemy = targetUnitId
+    ? state.enemies.find((e) => e.id === targetUnitId && e.hp > 0)
+    : undefined;
+  if (!enemy) return null;
+  if (chebyshev(state.player.pos, enemy.pos) > castRange(state, effect.range)) return null;
+  if (effect.los && !losClear(state.board, state.player.pos, enemy.pos)) return null;
+  return enemy;
+}
+
+function applyEntropicApply(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'entropicApply' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  applyStatus(target, 'entropic', effect.stacks + litanistBonus(next));
+  return { state: next, events: [{ type: 'status', unitId: target.id, status: 'entropic' }] };
+}
+
+function applyEntropicWave(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'entropicWave' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  const events: CombatEvent[] = [];
+  for (const enemy of next.enemies) {
+    if (enemy.hp <= 0) continue;
+    applyStatus(enemy, 'entropic', effect.stacks + litanistBonus(next));
+    events.push({ type: 'status', unitId: enemy.id, status: 'entropic' });
+  }
+  return { state: next, events };
+}
+
+function applyEntropicDetonate(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'entropicDetonate' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy) return null;
+  const stacks = statusStacks(enemy, 'entropic');
+  if (stacks === 0) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  removeStatus(target, 'entropic');
+  const damage = stacks + effect.damage;
+  const wound = applyWound(next, target, damage, false, rng);
+  resolveFightOutcome(next);
+  return {
+    state: next,
+    events: [
+      { type: 'damage', unitId: target.id, amount: damage, killed: wound.killed },
+      ...wound.events,
+    ],
+  };
+}
+
+function applyFirewall(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'firewall' }>,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const stacks = statusStacks(state.player, 'marked');
+  if (stacks === 0) return null;
+  const next = cloneState(state);
+  removeStatus(next.player, 'marked');
+  const damage = effect.perStack * stacks;
+  const events: CombatEvent[] = [{ type: 'status', unitId: 'player', status: 'marked' }];
+  for (const snapshot of state.enemies) {
+    if (snapshot.hp <= 0) continue;
+    const enemy = next.enemies.find((e) => e.id === snapshot.id);
+    if (!enemy) continue;
+    const wound = applyWound(next, enemy, damage, false, rng);
+    events.push(
+      { type: 'damage', unitId: enemy.id, amount: damage, killed: wound.killed },
+      ...wound.events,
+    );
+  }
+  resolveFightOutcome(next);
+  return { state: next, events };
+}
+
+function applyBrand(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'brand' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  applyStatus(target, 'branded');
+  return { state: next, events: [{ type: 'status', unitId: target.id, status: 'branded' }] };
+}
+
+function applySanctifiedStrike(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'sanctifiedStrike' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const damage = sanctifiedStrikePower(state, effect);
+  if (damage <= 0) return null;
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy) return null;
+  return resolveAttack(state, state.player, enemy, damage, rng);
+}
+
+function applyVentArmor(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'ventArmor' }>,
+): { state: CombatState; events: CombatEvent[] } | null {
+  if (tileAt(state.board, state.player.pos) !== 'vent') return null;
+  const next = cloneState(state);
+  next.player.armor += effect.amount;
+  return { state: next, events: [] };
+}
+
+function applyOverclock(state: CombatState): { state: CombatState; events: CombatEvent[] } | null {
+  if (tileAt(state.board, state.player.pos) !== 'vent') return null;
+  const next = cloneState(state);
+  next.overclockArmed = true;
+  return { state: next, events: [] };
+}
+
+const SUPPRESSIBLE_TYPES: ReadonlySet<string> = new Set(['sentinel', 'congregation-core']);
+
+function applySuppressRepair(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'suppressRepair' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy || !SUPPRESSIBLE_TYPES.has(enemy.typeId)) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  applyStatus(target, 'suppressed');
+  return { state: next, events: [{ type: 'status', unitId: target.id, status: 'suppressed' }] };
+}
+
+function applyDamageEffect(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'damage' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  let cur = state;
+  let effective = effect;
+  if (cur.overclockArmed) {
+    const next = cloneState(cur);
+    next.overclockArmed = false;
+    cur = next;
+    effective = { ...effect, amount: effect.amount * 2 };
+  }
+  if (effective.shape === 'single') {
+    const enemy = targetUnitId
+      ? cur.enemies.find((e) => e.id === targetUnitId && e.hp > 0)
+      : undefined;
+    if (!enemy) return null;
+    if (chebyshev(cur.player.pos, enemy.pos) > castRange(cur, effective.range)) return null;
+    if (effective.los && !losClear(cur.board, cur.player.pos, enemy.pos)) return null;
+    return strike(cur, enemy, effective, rng);
+  }
+  const events: CombatEvent[] = [];
+  if (cur === state) cur = cloneState(state);
+  for (const snapshot of state.enemies) {
+    if (!inDamageShape(state, effective, snapshot.pos)) continue;
+    const enemy = cur.enemies.find((e) => e.id === snapshot.id);
+    if (!enemy || enemy.hp <= 0) continue;
+    const result = strike(cur, enemy, effective, rng);
+    cur = result.state;
+    events.push(...result.events);
+  }
+  if (events.length === 0) return null;
+  return { state: cur, events };
+}
+
+function inDamageShape(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'damage' }>,
+  pos: GridPos,
+): boolean {
+  const player = state.player.pos;
+  switch (effect.shape) {
+    case 'single':
+      return false;
+    case 'line': {
+      if (pos.x !== player.x && pos.y !== player.y) return false;
+      if (chebyshev(player, pos) > castRange(state, effect.range)) return false;
+      return losClear(state.board, player, pos);
+    }
+    case 'cone':
+      return coneTiles(player, state.player.facing).some((t) => t.x === pos.x && t.y === pos.y);
+    case 'arc1':
+      return chebyshev(player, pos) === 1;
+  }
+}
+
+function strike(
+  cur: CombatState,
+  enemy: Fighter,
+  effect: Extract<CardEffect, { kind: 'damage' }>,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const entropic = effect.entropicBonus !== undefined && hasStatus(enemy, 'entropic')
+    ? effect.entropicBonus
+    : 0;
+  const result = resolveAttack(cur, cur.player, enemy, effect.amount + entropic, rng, {
+    ignoreArmor: effect.ignoreArmor,
+  });
+  const attack = result.events.find(
+    (event): event is Extract<CombatEvent, { type: 'attack' }> => event.type === 'attack',
+  );
+  if (entropic > 0 && attack) attack.entropic = entropic;
+  const survivor = result.state.enemies.find((e) => e.id === enemy.id);
+  if (effect.corrupt && survivor) {
+    applyStatus(survivor, 'corrupted', 1 + litanistBonus(result.state));
+    result.events.push({ type: 'status', unitId: survivor.id, status: 'corrupted' });
+  }
+  if (effect.scramble && survivor && attack && attack.mirrored !== true) {
+    applyStatus(survivor, 'scrambled', 1 + litanistBonus(result.state));
+    result.events.push({ type: 'status', unitId: survivor.id, status: 'scrambled' });
+  }
+  return result;
+}
+
+function forecastHitsTarget(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'damage' }>,
+  target: Fighter,
+): boolean {
+  if (effect.shape === 'single') {
+    if (chebyshev(state.player.pos, target.pos) > castRange(state, effect.range)) return false;
+    return !effect.los || losClear(state.board, state.player.pos, target.pos);
+  }
+  return inDamageShape(state, effect, target.pos);
+}
+
+export function damageBoostSources(state: CombatState, card: CardDef): string[] {
+  const sources: string[] = [];
+  if (card.kind === 'Rite' && state.synergies.includes('lash-dancer')) {
+    sources.push('LASH-DANCER +1');
+  }
+  const blessing = blessingBonus(state, card);
+  if (blessing > 0) sources.push(`BLESSING +${blessing}`);
+  const upgrade = upgradeBonus(state.upgrades, card.id);
+  if (upgrade > 0) sources.push(`UPGRADE +${upgrade}`);
+  if (state.sanctified.includes(tileKey(state.player.pos.x, state.player.pos.y))) {
+    sources.push(`SANCTIFIED GROUND +${SANCTIFIED_BONUS}`);
+    if (state.synergies.includes('sanctifier')) sources.push('SANCTIFIER +1');
+    if (hasRelicHook(state.relics, 'formulaBonus+1')) sources.push('SANCTIFIED BARRELS +1');
+  }
+  if (state.stance === 'zealot') sources.push('ZEALOT +1');
+  return sources;
+}
+
+export function forecastCastDamage(
+  state: CombatState,
+  card: CardDef,
+  targetUnitId: string,
+): { base: number; total: number; rear: boolean } | null {
+  if (state.turn !== 'player') return null;
+  const target = state.enemies.find((e) => e.id === targetUnitId && e.hp > 0);
+  if (!target) return null;
+  const blessing = blessingBonus(state, card);
+  const rear = target.typeId !== 'sentinel' && isRear(state.player.pos, target);
+  const sanctified = state.sanctified.includes(tileKey(state.player.pos.x, state.player.pos.y))
+    ? SANCTIFIED_BONUS
+      + (state.synergies.includes('sanctifier') ? 1 : 0)
+      + (hasRelicHook(state.relics, 'formulaBonus+1') ? 1 : 0)
+    : 0;
+    let base = 0;
+    let total = 0;
+    let found = false;
+  let shield = target.affix === 'necrodermis' ? target.affixShield ?? 0 : 0;
+  for (const raw of boostedCardEffects(card, upgradeBonus(state.upgrades, card.id))) {
+    let effect = card.kind === 'Rite' && state.synergies.includes('lash-dancer')
+      ? boostRiteDamage(raw, 1)
+      : raw;
+    if (blessing > 0) effect = boostRiteDamage(effect, blessing);
+    if (effect.kind !== 'damage') continue;
+    if (!forecastHitsTarget(state, effect, target)) continue;
+    const entropic = effect.entropicBonus !== undefined && hasStatus(target, 'entropic')
+      ? effect.entropicBonus
+      : 0;
+    const amount = effect.amount * (state.overclockArmed ? 2 : 1) + entropic;
+    let damage = Math.floor(amount * (rear ? REAR_MULTIPLIER : 1)) + sanctified;
+    if (state.stance === 'zealot') damage += 1;
+    if (state.stance === 'aegis') damage = Math.max(0, damage - 1);
+    let nominal = amount;
+    if (shield > 0) {
+      damage = Math.ceil(damage / 2);
+      nominal = Math.ceil(nominal / 2);
+      shield -= 1;
+    }
+    base += nominal;
+    total += damage;
+    found = true;
+  }
+  if (!found) return null;
+  return { base, total, rear };
+}
