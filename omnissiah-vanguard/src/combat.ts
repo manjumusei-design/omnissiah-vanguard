@@ -1003,3 +1003,170 @@ function applyEffect(
   }
   return { state: cur, events };
 }
+
+function applySingleEffect(
+  state: CombatState,
+  effect: CardEffect,
+  targetUnitId: string | null,
+  targetTile: GridPos | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } | null {
+  switch (effect.kind) {
+    case 'damage': return applyDamageEffect(state, effect, targetUnitId, rng);
+    case 'heal': {
+      const next = cloneState(state);
+      next.player.hp = Math.min(playerMaxHp(next), next.player.hp + effect.amount);
+      return { state: next, events: [] };
+    }
+    case 'armor': {
+      const next = cloneState(state);
+      next.player.armor += effect.amount;
+      return { state: next, events: [] };
+    }
+    case 'energy': {
+      const next = cloneState(state);
+      next.energy += effect.amount;
+      return { state: next, events: [] };
+    }
+    case 'draw': {
+      const next = cloneState(state);
+      for (let i = 0; i < effect.amount && drawOne(next, rng); i++) {
+      }
+      return { state: next, events: [] };
+    }
+    case 'scan': {
+      const next = cloneState(state);
+      next.scannedTurns = effect.turns;
+      return { state: next, events: [] };
+    }
+    case 'sanctify': return applySanctify(state, effect, targetTile);
+    case 'summonTurret': return applySummonTurret(state, effect, targetTile);
+    case 'summonCantor': return applySummonTurret(state, { kind: 'summonTurret', damage: 0 }, targetTile, effect.heal);
+    case 'turretConqueror': return applyTurretConqueror(state, effect);
+    case 'turretProtector': return applyTurretProtector(state);
+    case 'turretVerdict': return applyTurretVerdict(state, effect, targetUnitId, rng);
+    case 'pull': return applyPull(state, effect, targetUnitId);
+    case 'stasis': {
+      const next = cloneState(state);
+      next.stasisTurns = effect.turns;
+      return { state: next, events: [] };
+    }
+    case 'moveStep': return applyMoveStep(state, effect.distance, targetTile);
+    case 'timedHazard': return applyTimedHazard(state, effect, targetUnitId, rng);
+    case 'weaken': return applyWeaken(state, effect, targetUnitId);
+    case 'implode': return applyImplode(state, effect, rng);
+    case 'moveBonus': {
+      const next = cloneState(state);
+      next.moveBonus += effect.amount;
+      return { state: next, events: [] };
+    }
+    case 'veil': {
+      const next = cloneState(state);
+      for (let i = 0; i < effect.hits; i++) applyStatus(next.player, 'veiled', 1);
+      return { state: next, events: [] };
+    }
+    case 'gravWell': return applyGravWell(state, effect, targetTile);
+    case 'stance': {
+      const next = setStance(state, effect.stance);
+      return { state: next, events: [] };
+    }
+    case 'overwatch': {
+      const next = cloneState(state);
+      next.overwatchArmed = true;
+      return { state: next, events: [] };
+    }
+    case 'charge': return stageCharge(state, effect, targetUnitId);
+    case 'armorHeal': {
+      const next = cloneState(state);
+      next.player.armor += effect.armor;
+      next.player.hp = Math.min(playerMaxHp(next), next.player.hp + effect.heal);
+      return { state: next, events: [] };
+    }
+    case 'entropicApply': return applyEntropicApply(state, effect, targetUnitId);
+    case 'entropicWave': return applyEntropicWave(state, effect);
+    case 'entropicDetonate': return applyEntropicDetonate(state, effect, targetUnitId, rng);
+    case 'firewall': return applyFirewall(state, effect, rng);
+    case 'brand': return applyBrand(state, effect, targetUnitId);
+    case 'sanctifiedStrike': return applySanctifiedStrike(state, effect, targetUnitId, rng);
+    case 'ventArmor': return applyVentArmor(state, effect);
+    case 'overclock': return applyOverclock(state);
+    case 'suppressRepair': return applySuppressRepair(state, effect, targetUnitId);
+    case 'bless': return applyBless(state, effect);
+    case 'shieldBreak': return applyShieldBreak(state, effect, targetUnitId, rng);
+    case 'phaseLock': return applyPhaseLock(state, effect, targetUnitId);
+    case 'gasFilter': return applyGasFilter(state, effect);
+    case 'waaghDampen': return applyWaaghDampen(state, effect, targetUnitId);
+    case 'momentumDenial': return applyMomentumDenial(state, effect, targetUnitId);
+    case 'corruptionConversion': return applyCorruptionConversion(state, effect, rng);
+    case 'choirCounterSong': return applyChoirCounterSong(state, effect, rng);
+    case 'gainParts': return applyGainParts(state, effect);
+    case 'debtLedger': return applyDebtLedger(state);
+    case 'cleanseSelf': return applyCleanseSelf(state, effect);
+    case 'turretBattery': return applyTurretBattery(state, effect);
+    case 'canticleStrike': return applyCanticleStrike(state, effect, targetUnitId, rng);
+    case 'canticleWard': return applyCanticleWard(state, effect);
+    case 'canticleSanctify': return applyCanticleSanctify(state, effect, targetTile);
+    case 'raiseChoir': return applyRaiseChoir(state, effect);
+  }
+}
+
+function applyBless(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'bless' }>,
+): { state: CombatState; events: CombatEvent[] } {
+  const next = cloneState(state);
+  const pool = next.player.statuses.find((status) => status.id === 'blessing');
+  const incoming = Array.from({ length: effect.stacks }, () => effect.bonus ?? 1);
+  if (pool && pool.duration < 0 && !effect.untilConsumed) {
+    const existing = pool.stackBonus ?? Array.from({ length: pool.stacks }, () => 1);
+    pool.stacks = Math.min(MAX_STACKS.blessing, pool.stacks + effect.stacks);
+    pool.stackBonus = [...existing, ...incoming].slice(0, pool.stacks);
+  } else {
+    const existing = pool?.stackBonus ?? Array.from({ length: pool?.stacks ?? 0 }, () => 1);
+    applyStatus(next.player, 'blessing', effect.stacks, effect.untilConsumed ? -1 : undefined);
+    const blessed = next.player.statuses.find((status) => status.id === 'blessing')!;
+    blessed.stackBonus = [...existing, ...incoming].slice(0, blessed.stacks);
+  }
+  return { state: next, events: [{ type: 'status', unitId: 'player', status: 'blessing' }] };
+}
+
+function purgationWeaken(target: Fighter): CombatEvent {
+  applyStatus(target, 'weakened', 1);
+  return { type: 'status', unitId: target.id, status: 'weakened' } ;
+}
+
+function applyShieldBreak(
+  state: CombatState,
+  effect: Extract<CardEffect, {kind: 'shieldBreal' }>,
+  targetUnitId: string | null,
+  rng: () => number,
+) : { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  if (target.affix === 'necrodermis' && (target.affixShield ?? 0) > 0) {
+    target.affixShield = (target.affixShield ?? 0) - 1;
+  }
+  const result = resolveAttack(next, next.player, target, effect.amount, rng, { pierceShield: true });
+  const survivor = result.state.enemies.find((e) => e.id === enemy.id);
+  if (result.state.synergies.includes('purgation') && survivor && survivor.hp > 0) {
+    result.events.push(purgationWeaken(survivor));
+  }
+  return result;
+}
+
+function applyPhaseLock(
+  state: CombatState,
+  effect: Extract<CardEffect, { kind: 'phaseLock' }>,
+  targetUnitId: string | null,
+): { state: CombatState; events: CombatEvent[] } | null {
+  const enemy = reachableEnemy(state, effect, targetUnitId);
+  if (!enemy) return null;
+  const next = cloneState(state);
+  const target = next.enemies.find((e) => e.id === enemy.id)!;
+  target.phaseLock = effect.turns;
+  target.phasing = false;
+  next.player.facing = facingFromDelta(target.pos.x - next.player.pos.x, target.pos.y - next.player.pos.y);
+  return { state: next, events: [] };
+}
