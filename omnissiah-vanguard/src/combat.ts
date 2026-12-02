@@ -2450,3 +2450,148 @@ function activateTurrets(
   }
   return cur;
 }
+
+function dominantStep(dx: number, dy: number): GridPos {
+  return Math.abs(dx) >= Math.abs(dy)
+    ? { x: Math.sign(dx), y: 0 }
+    : { x: 0, y: Math.sign(dy) };
+}
+
+function reapPush(state: CombatState, attacker: Fighter): CombatEvent[] {
+  if (state.player.hp <= 0 || hasRelicHook(state.relics, 'pushImmune')) return [];
+  const step = dominantStep(
+    state.player.pos.x - attacker.pos.x,
+    state.player.pos.y - attacker.pos.y,
+  );
+  const from = { ...state.player.pos };
+  let dest = from;
+  for (let i = 0; i < pushDistance(state, 1); i++) {
+    const next = { x: dest.x + step.x, y: dest.y + step.y };
+    if (!isTileFree(state, next)) break;
+    dest = next;
+  }
+  if (dest === from) return [];
+  state.player.pos = dest;
+  state.player.facing = facingFromDelta(step.x, step.y);
+  return [{ type: 'push', unitId: 'player', from, to: { ...dest } }];
+}
+
+function overwatchStep(state: CombatState, enemy: Fighter): CombatEvent[] {
+  const player = state.player;
+  if (player.hp <= 0 || chebyshev(enemy.pos, player.pos) !== 1) return [];
+  let best: GridPos | null = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const q = { x: enemy.pos.x + dx, y: enemy.pos.y + dy };
+      if (isBlocked(state.board, q.x, q.y) || isOccupied(state, q, enemy.id)) continue;
+      if (chebyshev(q, player.pos) <= 1) continue;
+      if (!best || fartherCandidate(best, q, player.pos) === q) best = q;
+    }
+  }
+  if (!best) return [];
+  const trail = gasTrailTiles(state, enemy, [best]);
+  const facing = facingFromDelta(player.pos.x - best.x, player.pos.y - best.y);
+  const fresh = state.enemies.find((e) => e.id === enemy.id)!;
+  fresh.pos = { ...best };
+  fresh.facing = facing;
+  const events: CombatEvent[] = [{ type: 'move', unitId: fresh.id, path: [{ ...best }] }];
+  for (const tile of trail) {
+    state.timedHazards.push({ tile, turnsLeft: GAS_CLOUD_TURNS });
+    events.push({ type: 'hazardIgnite', tile });
+  }
+  return events;
+}
+
+function fatherCandidate(a: GridPos, b: GridPos, playerPos: GridPos):
+  const da = chebyshev(a, playerPos);
+  const db = chebyshev(b, playerPos);
+  if (da !== db) return da > db ? a : b;
+  if (a.y !== b.y) return a.y < b.y ? a : b;
+  return a.x < b.x ? a : b;
+}
+
+function hitAndRunStep(state: CombatState, enemy: Fighter): CombatEvent[] {
+  const player = state.player;
+  if (player.hp <= 0 || chebyshev(enemy.pos, player.pos) !== 1) return [];
+  const step = dominantStep(enemy.pos.x - player.pos.x, enemy.pos.y - player.pos.y);
+  const dest = { x: enemy.pos.x + step.x, y: enemy.pos.y + step.y };
+  if (!isTileFree(state, dest)) return [];
+  const trail = gasTrailTiles(state, enemy, [dest]);
+  const fresh = state.enemies.find((e) => e.id === enemy.id)!;
+  fresh.pos = { ...dest };
+  fresh.facing = facingFromDelta(player.pos.x - dest.x, player.pos.y - dest.y);
+  const events: CombatEvent[] = [{ type: 'move', unitId: fresh.id, path: [{ ...dest }] }];
+  for (const tile of trail) {
+    state.timedHazards.push({ tile, turnsLeft: GAS_CLOUD_TURNS });
+    events.push({ type: 'hazardIgnite', tile });
+  }
+  return events;
+}
+
+export function endPlayerTurn(
+  state: CombatState,
+  rng: () => number = Math.random,
+): { state: CombatState; events: CombatEvent[] } {
+  if (state.turn !== 'player') return { state, events: []};
+  const next = cloneState(state);
+  next.turn = 'enemy';
+  next.discard.push(...next.hand);
+  next.hand = [];
+  next.scrambledLocks = [];
+  next.moveBonus = 0;
+  tickStatuses(next.player);
+  const events: CombatEvent[] = [{ type: 'turnEnd', turn: 'enemy' }];
+
+  let playerTick = terrainTickDamage(next, next.player.pos);
+  if (
+    playerTick > 0
+    && (next.player.gasFilter ?? 0) > 0
+    && tileAt(next.board, next.player.pos) !== 'vent'
+    && tileAt(next.board, next.player.pos) !== 'hazard'
+    && next.timedHazards.some((h) => h.tile === tileKey(next.player.pos.x, next.player.pos.y))
+  ) {
+    playerTick = 0;
+  }
+  if (playerTick > 0) {
+    next.player.hp = Math.max(0, next.player.hp - playerTick);
+    events.push({
+      type: 'damage',
+      unitId: next.player.id,
+      amount: playerTick,
+      killed: next.player.hp === 0,
+      sourceId: isHazardTile(next, next.player.pos) ? 'hazard' : undefined,
+    });
+  }
+  next.endedBelowHalf = next.player.hp > 0 && next.player.hp * 2 < playerMaxHp(next);
+  for (const fighter of [next.player, ...next.enemies]) {
+    if (hasStatus(fighter, 'corrupted')) {
+      const hpBefore = fighter.hp;
+      fighter.hp = Math.max(0, fighter.hp - CORRUPTED_DAMAGE);
+      if (fighter.typeId === 'congregation-core' && fighter.hp < hpBefore) {
+        next.congregationCoreWounded = true;
+      }
+      events.push({ type: 'damage', unitId: fighter.id, amount: CORRUPTED_DAMAGE, killed: fighter.hp === 0, sourceId: 'corrupted' });
+      if (fighter.hp === 0 && fighter.id !== 'player') reapEnemy(next, fighter, events, rng);
+    }
+  }
+  if (next.player.hp <= 0) {
+    next.turn = 'lost';
+  }
+  return { state: next, events };
+}
+
+function applyHazardTick(state: CombatState, fighter: Fighter, events: CombatEvent[], rng: () => number): void {
+  if (fighter.hp <= 0) return;
+  if (enemyStats(fighter.typeId).hover === true) return;
+  const tick = necrodermisAbsorb(fighter, terrainTickDamage(state, fighter.pos));
+  if (tick === 0) return;
+  const hpBefore = fighter.hp;
+  fighter.hp = Math.max(0, fighter.hp - tick);
+  if (fighter.typeId === 'congregation-core' && fighter.hp < hpBefore) {
+    state.congregationCoreWounded = true;
+  }
+  events.push({ type: 'damage', unitId: fighter.id, amount: tick, killed: fighter.hp === 0, sourceId: 'hazard' });
+  if (fighter.hp === 0) reapEnemy(state, fighter, events, rng);
+}
+
