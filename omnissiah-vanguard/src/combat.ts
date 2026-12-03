@@ -2595,3 +2595,141 @@ function applyHazardTick(state: CombatState, fighter: Fighter, events: CombatEve
   if (fighter.hp === 0) reapEnemy(state, fighter, events, rng);
 }
 
+export function enemyTurn(
+  state: CombatState,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  if (state.turn !== 'enemy') return { state, events: [] };
+  let cur = cloneState(state);
+  const events: CombatEvent[] = [];
+  const collapse = collapseMutation(cur, rng);
+  if (collapse !== null) events.push({ type: 'boardMutate', tiles: [collapse] });
+  const stasis = cur.stasisTurns > 0;
+  cur.stasisTurns = Math.max(0, cur.stasisTurns - 1);
+  const well = cur.gravWell && cur.gravWell.turnsLeft > 0 ? cur.gravWell : null;
+
+  for (const snapshot of state.enemies) {
+    const enemy = cur.enemies.find((e) => e.id === snapshot.id);
+    if (!enemy || enemy.hp <= 0) continue;
+    if (enemy.typeId === 'chaos-spawn') {
+      const cap = enemyMaxHp('chaos-spawn', enemy.elite === true);
+      if (enemy.hp < cap) {
+        enemy.hp = Math.min(cap, enemy.hp + SPAWN_REGENERATION);
+        events.push({ type: 'repair', unitId: enemy.id, amount: SPAWN_REGENERATION });
+      }
+    }
+    if (hasStatus(enemy, 'scrambled')) {
+      removeStatus(enemy, 'scrambled');
+      removeStatus(enemy, 'weakened');
+      events.push({ type: 'status', unitId: enemy.id, status: 'scrambled' });
+      continue;
+    }
+    const planner = plannerFor(enemy.typeId as EnemyTypeId);
+    if (planner.runTurn) {
+      const turn = planner.runTurn(cur, enemy, stasis, well, rng);
+      cur = turn.state;
+      events.push(...turn.events);
+    } else {
+      const plan = planner.plan!(cur, enemy, stasis, well);
+      const acted = runEnemyActivation(cur, enemy, plan, rng);
+      cur = acted.state;
+      events.push(...acted.events);
+      if (planner.afterAttack && plan.attackTarget && enemy.hp > 0) {
+        events.push(...planner.afterAttack(cur, enemy));
+      }
+    }
+    const acted = cur.enemies.find((e) => e.id === snapshot.id);
+    if (acted) removeStatus(acted, 'weakened');
+    if (cur.player.hp <= 0 || cur.enemies.length === 0 || congregationVictory(cur)) break;
+  }
+
+  if (cur.player.hp > 0) {
+    cur = activateTurrets(cur, events, rng);
+  }
+
+  resolvePendingCharges(cur, events, rng);
+  if (cur.player.hp > 0) tickReassembly(cur, events);
+  for (const enemy of cur.enemies) removeStatus(enemy, 'suppressed');
+
+  resolveFightOutcome(cur);
+  if (cur.turn !== 'won' && cur.turn !== 'lost') {
+    cur.turn = 'player';
+    cur.turnCount += 1;
+    decayStatus(cur.player, 'entropic');
+    for (const enemy of cur.enemies) decayStatus(enemy, 'entropic');
+    for (const enemy of cur.enemies) {
+      enemy.phasing = phaseShiftTurn(cur, enemy);
+      if (enemy.phaseLock !== undefined) enemy.phaseLock = Math.max(0, enemy.phaseLock - 1);
+      if (enemy.waaghDampen !== undefined) enemy.waaghDampen = Math.max(0, enemy.waaghDampen - 1);
+    }
+    if (cur.player.gasFilter !== undefined) {
+      cur.player.gasFilter = Math.max(0, cur.player.gasFilter - 1);
+    }
+    cur.debtDiscount = 0;
+    cur.turretBattery = 0;
+    cur.turretDoubleFire = false;
+    cur.energy = energyPerTurn(cur);
+    if (cur.synergies.includes('cantor') && cur.canticlesCast >= 5) cur.energy += 1;
+    cur.congregationCoreWounded = false;
+    cur.player.armor = 0;
+    const armorSources: string[] = [];
+    if (hasRelicHook(cur.relics, 'armorPerTurn+1')) {
+      cur.player.armor = 1;
+      armorSources.push('OSSIFIED ROBES');
+    }
+    if (cur.stance === 'aegis') {
+      cur.player.armor += 1;
+      armorSources.push('AEGIS STANCE');
+    }
+    if (cur.synergies.includes('warden')) {
+      cur.player.armor += Math.floor(cur.wardenCardCount / 3);
+      armorSources.push('WARDEN DOCTRINE');
+    }
+    if (cur.endedBelowHalf && cur.synergies.includes('entropy-weaver')) {
+      cur.player.armor += 1;
+      armorSources.push('ENTROPY-WEAVER DOCTRINE');
+    }
+    if (armorSources.length > 0) {
+      events.push({ type: 'armorGain', amount: cur.player.armor, sources: armorSources });
+    }
+    cur.endedBelowHalf = false;
+    cur.firstRiteUsed = false;
+    cur.overwatchArmed = false;
+    cur.kindsCastThisTurn = [];
+    cur.scannedTurns = Math.max(0, cur.scannedTurns - 1);
+    cur.timedHazards = cur.timedHazards
+      .map((h) => ({ ...h, turnsLeft: h.turnsLeft - 1 }))
+      .filter((h) => h.turnsLeft > 0);
+    if (cur.gravWell) {
+      cur.gravWell = { ...cur.gravWell, turnsLeft: cur.gravWell.turnsLeft - 1 };
+      if (cur.gravWell.turnsLeft <= 0) cur.gravWell = null;
+    }
+    if (hasRelicHook(cur.relics, 'unguentHeal1')) {
+      cur.player.hp = Math.min(playerMaxHp(cur), cur.player.hp + 1);
+    }
+    if (hasRelicHook(cur.relics, 'mechadendriteLash')) {
+      const target = cur.enemies.find(
+        (e) => e.hp > 0 && chebyshev(e.pos, cur.player.pos) === 1,
+      );
+      if (target) {
+        const wound = applyWound(cur, target, 1, false, rng);
+        if (wound.killed && hasRelicHook(cur.relics, 'killHeal2')) {
+          cur.player.hp = Math.min(playerMaxHp(cur), cur.player.hp + KILL_HEAL);
+        }
+        events.push({
+          type: 'attack',
+          attackerId: 'player',
+          targetId: target.id,
+          from: { ...cur.player.pos },
+          damage: wound.dealt,
+          rear: false,
+          killed: wound.killed,
+          strike: 'lash',
+          ...(wound.mirrored === true ? { mirrored: true, nominal: 1 } : {}),
+        });
+        resolveFightOutcome(cur);
+      }
+    }
+  }
+  return { state: cur, events };
+}
