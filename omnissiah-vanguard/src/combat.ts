@@ -29,7 +29,7 @@ import {
 } from './boss';
 import { type CardDef, type CardEffect } from './cards';
 import { DOCTRINES, doctrineSynergies, type DoctrineId } from './run';
-import { ENEMY_TYPES, CHAOS_IDS, ORK_IDS, type EnemyTypeId, type EnemyType } from './enemies';
+import { ENEMY_TYPES, CHAOS_IDS, ORK_IDS, type EnemyTypeId, type EnemyType, EnemyIdleAxis } from './enemies';
 import type { ModifierId } from './modifiers';
 import { hasRelicHook } from './relics';
 import type { GridPos } from './projection';
@@ -3071,4 +3071,208 @@ function nextEchoId(state: CombatState): string {
     0,
   );
   return `echo-${max + 1}`;
+}
+
+function echoTiles(state: CombatState, satellite: Fighter, effect: EchoEffect): string[] {
+  if (effect.kind !== 'strike') return [];
+  const board = state.board;
+  const blocked = (p: GridPos) => isBlocked(board, p.x, p.y);
+  switch (effect.shape) {
+    case 'single':
+      return [tileKey(state.player.pos.x, state.player.pos.y)];
+    case 'line':
+      return lineTiles(board, satellite.pos, effect.range).map((p) => tileKey(p.x, p.y));
+    case 'cone':
+      return coneTiles(satellite.pos, satellite.facing)
+        .filter((p) => !blocked(p))
+        .map((p) => tileKey(p.x, p.y));
+    case 'arc1':
+      return tilesWithin(satellite.pos, 1)
+        .filter((p) => (p.x !== satellite.pos.x || p.y !== satellite.pos.y) && !blocked(p))
+        .map((p) => tileKey(p.x, p.y));
+  }
+}
+
+function resolveEcho(
+  state: CombatState,
+  satellite: Fighter,
+  echo: PendingEcho,
+  rng: () => number,
+): CombatEvent[] {
+  const events: CombatEvent[] = [];
+  switch (echo.effect.kind) {
+    case 'strike': {
+      if (state.player.hp <= 0) break;
+      if (!echo.tiles.includes(tileKey(state.player.pos.x, state.player.pos.y))) break;
+      const rust = weakenCount(satellite);
+      let damage = Math.max(0, echo.damage - rust);
+      if (damage > 0 && hasRelicHook(state.relics, 'echoWard')) damage = Math.max(1, damage - 1);
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'damage',
+        unitId: 'player',
+        amount: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(rust),
+        killed: state.player.hp === 0,
+        sourceId: satellite.id,
+      });
+      break;
+    }
+    case 'repair': {
+      const core = state.enemies.find((e) => e.typeId === 'congregation-core' && e.hp > 0);
+      if (!core || hasStatus(core, 'suppressed')) break;
+      const cap = ENEMY_TYPES['congregation-core'].maxHp;
+      const amount = Math.min(echo.effect.amount, cap - core.hp);
+      if (amount <= 0) break;
+      core.hp += amount;
+      events.push({ type: 'repair', unitId: core.id, amount });
+      break;
+    }
+    case 'armor': {
+      satellite.armor += echo.effect.amount;
+      events.push({ type: 'plate', unitId: satellite.id, amount: echo.effect.amount });
+      break;
+    }
+    case 'veil': {
+      applyStatus(satellite, 'veiled', echo.effect.stacks);
+      events.push({ type: 'status', unitId: satellite.id, status: 'veiled' });
+      break;
+    }
+    case 'reface': {
+      satellite.facing = facingFromDelta(
+        state.player.pos.x - satellite.pos.x,
+        state.player.pos.y - satellite.pos.y,
+      );
+      break;
+    }
+  }
+  return events;
+}
+
+function tickReassembly(state: CombatState, events: CombatEvent[]): void {
+  for (const enemy of state.enemies) {
+    if (enemy.reassembling !== true) continue;
+    enemy.reassemblyTurns = (enemy.reassemblyTurns ?? 0) -1;
+    if (enemy.reassemblyTurns > 0) continue;
+    enemy.reassembling = false;
+    enemy.reanimated = true;
+    enemy.hp = Math.floor(enemyMaxHp(enemy.typeId as EnemyTypeId, enemy.elite === true) / 2);
+    enemy.statuses = [];
+    enemy.pos = reassemblyPos(state, enemy.pos);
+    enemy.facing = facingFromDelta(state.player.pos.x - enemy.pos.x, state.player.pos.y - enemy.pos.y);
+    events.push({ type: 'reassemble', unitId: enemy.id, pos: { ...enemy.pos }, hp: enemy.hp });
+  }
+}
+
+function runSpyderTurn(
+  cur: CombatState,
+  spyder: Fighter
+  stasis: boolean,
+  well: GravWell | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  const ref = state.enemies.find((e) => e.id === spyder.id);
+  if (!ref) return { state, events };
+  ref.activationCount = (ref.activationCount ?? 0) + 1;
+  const fabricating = ref.activationCount % SPYDER_SUMMON_EVERY === 0;
+  const acted = runEnemyActivation(state, ref, planEnemy(state, ref, stasis, well), rng);
+  state = acted.state;
+  events.push(...acted.events);
+  const fresh = state.enemies.find((e) => e.id === spyder.id);
+  if (!fresh || state.player.hp <= 0 || !fabricating) return { state, events };
+  const count = 1 + (rng() < 0.5 ? 1 : 0);
+  for (const tile of tilesClearOfPriest(state, freeAdjacentTiles(state, fresh.pos)).slice(0, count)) {
+    events.push(spawnEnemy(state, 'scarab-half', tile));
+  }
+  return { state, events };
+}
+
+function runDeathMarkTurn(
+  cur: CombatState,
+  deathmark: Fighter,
+  stasis: boolean,
+  well: GravWell | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  const ref = state.enemies.find((e) => e.id === deathmark.id);
+  if (!ref) return { state, events };
+  if (
+    state.player.hp > 0
+    && ref.mementoSpent !== true
+    && !hasStatus(ref, 'marked')
+    && losClear(state.board, ref.pos, state.player.pos)
+  ) {
+    applyStatus(ref, 'marked');
+    events.push({ type: 'status', unitId: ref.id, status: 'marked' });
+  }
+  const acted = runEnemyActivation(state, ref, planEnemy(state, ref, stasis, well), rng);
+  state = acted.state;
+  events.push(...acted.events);
+  return { state, events };
+}
+
+function resolveScream(state: CombatState, tiles: string[]): CombatEvent[] {
+  const events: CombatEvent[] = [];
+  for (const fighter of [state.player, ...state.enemies]) {
+    if (fighter.hp <= 0) continue;
+    if (!tiles.includes(tileKey(fighter.pos.x, fighter.pos.y))) continue;
+    applyStatus(fighter, 'scrambled', 1);
+    events.push({ type: 'status', unitId: fighter.id, status: 'scrambled' });
+  }
+  return events;
+}
+
+function runCantorTurn(
+  cur: CombatState,
+  cantor: Fighter,
+  stasis: boolean,
+  well: GravWell | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  const ref = state.enemies.find((e) => e.id === cantor.id);
+  if (!ref) return { state, events };
+  ref.activationCount = (ref.activationCount ?? 0) + 1;
+  const pending = state.pendingTelegraph;
+  if (pending && pending.pattern === 'scream') {
+    events.push(...resolveScream(state, pending.tiles));
+    state.pendingTelegraph = null;
+    ref.rearmTurns = TELEGRAPH_REARM_TURNS;
+  }
+  const fresh = state.enemies.find((e) => e.id === cantor.id);
+  if (!fresh || state.player.hp <= 0) return { state, events };
+  const plan = planEnemy(state, fresh, stasis, well);
+  const acted = runEnemyActivation(state, fresh, plan, rng);
+  state = acted.state;
+  events.push(...acted.events);
+  const after = state.enemies.find((e) => e.id === cantor.id);
+  if (!after || state.player.hp <= 0) return { state, events };
+  if (ref.activationCount % CANTOR_SUMMON_EVERY === 0) {
+    for (const tile of tilesClearOfPriest(state, freeAdjacentTiles(state, after.pos)).slice(0, 1)) {
+      events.push(spawnEnemy(state, 'corrupted-servitor', tile));
+    }
+  }
+  if (plan.attackTarget === null) {
+    if (consumeRearm(after)) return { state, events };
+    const tiles = screamConeTiles(
+      state.board,
+      after.pos,
+      facingFromDelta(state.player.pos.x - after.pos.x, state.player.pos.y - after.pos.y),
+    );
+    state.pendingTelegraph = { tiles: [...tiles], pattern: 'scream', owner: 'cantor' };
+    events.push({ type: 'telegraph', tiles: [...tiles], pattern: 'scream' });
+  }
+  return { state, events };
+}
+
+function markTarget(state: CombatState, _enemy: Fighter): CombatEvent[] {
+  if (state.player.hp <=0 || hasRelicHook(state.relics, 'markedImmune')) return [];
+  applyStatus(state.player, 'marked', 1);
+  return [{ type: 'status', unitId: 'player', status: 'marked' }];
 }
