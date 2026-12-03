@@ -3562,3 +3562,258 @@ function runCommanderTurn(
   }
   return { state, events };
 }
+
+function stasised(stats: EnemyType, stasis: boolean): EnemyType {
+  return stasis ? { ...stats, moveRange: Math.max(1, stats.moveRange - 1) } : stats;
+}
+
+function phaseShiftTurn(state: CombatState, enemy: Fighter): boolean {
+  return enemy.affix === 'phase-shift'
+  && (enemy.phaseLock ?? 0) <= 0
+  && state.turnCount % PHASE_SHIFT_CADENCE === 0;
+}
+
+function phasedStats(stats: EnemyType, stasis: boolean, phasing: boolean): EnemyType {
+  const base = stasised(stats, stasis);
+  return phasing ? { ...base, phases: true } : base;
+}
+
+function planEnemy(cur: CombatState, enemy: Fighter, stasis: boolean, well: GravWell | null): EnemyPlan {
+  if (hasStatus(enemy, 'scrambled')) return { movePath: [], attackTarget: null };
+  const phasing = phaseShiftTurn(cur, enemy);
+  const stats = phasedStats(enemyStats(enemy.typeId), stasis, phasing);
+  const effectiveWell = phasing ? null : well;
+  const dist = chebyshev(enemy.pos, cur.player.pos);
+  if (stats.retreatBelowHp !== undefined && enemy.hp < stats.retreatBelowHp) {
+    return { movePath: retreatPath(cur, enemy, stats, effectiveWell), attackTarget: null };
+  }
+  const trappedOutside = effectiveWell !== null && chebyshev(enemy.pos, effectiveWell.center) > GRAV_WELL_RADIUS;
+  if (!trappedOutside && dist <= stats.attackRange && (stats.attackRange === 1 || losClear(cur.board, enemy.pos, cur.player.pos))) {
+    return { movePath: [], attackTarget: cur.player.id };
+  }
+  return { movePath: approach(cur, enemy, stats, effectiveWell), attackTarget: null };
+}
+
+export function planEnemyTurn(state: CombatState, enemy: Fighter): EnemyPlan {
+  const well = state.gravWell && state.gravWell.turnsLeft > 0 ? state.gravWell : null;
+  const plan = plannerFor(enemy.typeId as EnemyTypeId).plan ?? planEnemy;
+  return plan(state, enemy, state.stasisTurns > 0, well);
+}
+
+function gretchinPlan(cur: CombatState, enemy: Fighter, stasis: boolean, well: GravWell | null): EnemyPlan {
+  if (hasStatus(enemy, 'scrambled')) return { movePath: [], attackTarget: null };
+  const phasing = phaseShiftTurn(cur, enemy);
+  if (orkBloodSpilled(cur)) {
+    const stats = phasedStats(enemyStats('gretchin'), stasis, phasing);
+    return { movePath: retreatPath(cur, enemy, stats, phasing ? null : well), attackTarget: null };
+  }
+  return planEnemy(cur, enemy, stasis, well);
+}
+
+function tombBladePlan(
+  cur: CombatState,
+  enemy: Fighter,
+  stasis: boolean,
+  well: GravWell | null,
+): EnemyPlan {
+  if (hasStatus(enemy, 'scrambled')) return { movePath: [], attackTarget: null };
+  const phasing = phaseShiftTurn(cur, enemy);
+  const stats = phasedStats(enemyStats(enemy.typeId), stasis, phasing);
+  const flank = flankPath(cur, enemy, stats, phasing ? null : well);
+  if (flank) return { movePath: flank, attackTarget: null };
+  return planEnemy(cur, enemy, stasis, well);
+}
+
+function flankPath(
+  cur: CombatState,
+  enemy: Fighter,
+  stats: EnemyType,
+  well: GravWell | null,
+): GridPos[] | null {
+  if (well !== null) return null;
+  const player = cur.player;
+  if (chebyshev(enemy.pos, player.pos) <= stats.attackRange && isRear(enemy.pos, player)) return null;
+  const cameFrom = new Map<string, GridPos | null>([[tileKey(enemy.pos.x, enemy.pos.y), null]]);
+  let frontier: GridPos[] = [enemy.pos];
+  for (let step = 0; step < stats.moveRange && frontier.length > 0; step++) {
+    const next: GridPos[] = [];
+    for (const p of frontier) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          if (!diagonalOpen((q) => !isBlocked(cur.board, q.x, q.y), p.x, p.y, dx, dy)) continue;
+          const q = { x: p.x + dx, y: p.y + dy };
+          const key = tileKey(q.x, q.y);
+          if (cameFrom.has(key) || isBlocked(cur.board, q.x, q.y) || isOccupied(cur, q, enemy.id)) continue;
+          cameFrom.set(key, p);
+          if (chebyshev(q, player.pos) === 1 && isRear(q, player)) return flankCameFrom(cameFrom, q);
+          next.push(q);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return null;
+}
+
+function flankCameFrom(cameFrom: Map<string, GridPos | null>, end: GridPos): GridPos[] {
+  const path: GridPos[] = [];
+  let cursor: GridPos | null = end;
+  while (cursor !== null) {
+    path.unshift({ ...cursor });
+    cursor = cameFrom.get(tileKey(cursor.x, cursor.y)) ?? null;
+  }
+  return path.slice(1);
+}
+
+function approach(cur: CombatState, enemy: Fighter, stats: EnemyType, well: GravWell | null): GridPos[] {
+  const path: GridPos[] = [];
+  let pos = enemy.pos;
+  const outsideWell = () => well !== null && chebyshev(pos, well.center) > GRAV_WELL_RADIUS;
+  for (let step = 0; step < stats.moveRange; step++) {
+    if (!outsideWell() && inAttackPosition(cur, pos, stats)) break;
+    const goal = outsideWell() ? well!.center : cur.player.pos;
+    const candidate = greedyStep(cur, enemy.id, pos, goal, stats.phases === true, well);
+    if (!candidate || (candidate.x === pos.x && candidate.y === pos.y)) break;
+    path.push(candidate);
+    pos = candidate;
+  }
+      while (
+    path.length > 0
+    && (isBlocked(cur.board, path[path.length - 1]!.x, path[path.length - 1]!.y)
+      || (stats.leapsFriends === true && friendlyOccupied(cur, path[path.length - 1]!, enemy.id)))
+  ) {
+    path.pop();
+  }
+  return path;
+}
+
+function routeApproach(cur: CombatState, enemy: Fighter, stats: EnemyType): GridPos[] {
+  const distance = routeDistance(cur, cur.player.pos);
+  const path: GridPos[] = [];
+  let pos = enemy.pos;
+  for (let step = 0; step < stats.moveRange; step++) {
+    if (inAttackPosition(cur, pos, stats)) break;
+    const candidate = routeStep(cur, enemy.id, pos, distance);
+    if (!candidate) break;
+    path.push(candidate);
+    pos = candidate;
+  }
+  return path;
+}
+
+function routeDistance(state: CombatState, from: GridPos): Map<string, number> {
+  const distance = new Map([[tileKey(from.x, from.y), 0]]);
+  let frontier: GridPos[] = [from];
+  for (let dist = 1; frontier.length > 0; dist++) {
+    const next: GridPos[] = [];
+    for (const p of frontier) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const q = { x: p.x + dx, y: p.y + dy };
+        const tile = state.board[q.y]?.[q.x];
+        if (tile === undefined || tile === 'wall') continue;
+        if (isHazardTile(state, q)) continue;
+        const key = tileKey(q.x, q.y);
+        if (distance.has(key)) continue;
+        distance.set(key, dist);
+        next.push(q);
+      }
+    }
+    frontier = next;
+  }
+  return distance;
+}
+
+function routeStep(
+  cur: CombatState,
+  selfId: string,
+  from: GridPos,
+  distance: Map<string, number>,
+): GridPos | null {
+  let best: GridPos | null = null;
+  let bestDist = distance.get(tileKey(from.x, from.y)) ?? Number.POSITIVE_INFINITY;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (!diagonalOpen((q) => !isBlocked(cur.board, q.x, q.y), from.x, from.y, dx, dy)) continue;
+      const q = { x: from.x + dx, y: from.y + dy };
+      if (isBlocked(cur.board, q.x, q.y) || isOccupied(cur, q, selfId)) continue;
+      const dist = distance.get(tileKey(q.x, q.y));
+      if (dist === undefined || dist >= bestDist) continue;
+      best = q;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function retreatPath(cur: CombatState, enemy: Fighter, stats: EnemyType, well: GravWell | null): GridPos[] {
+  const path: GridPos[] = [];
+  let pos = enemy.pos;
+  for (let step = 0; step < stats.moveRange; step++) {
+    const candidate = retreatStep(cur, enemy.id, pos, cur.player.pos, well);
+    if (!candidate) break;
+    path.push(candidate);
+    pos = candidate;
+  }
+  return path;
+}
+
+function retreatStep(
+  cur: CombatState,
+  selfId: string,
+  from: GridPos,
+  playerPos: GridPos,
+  well: Gravwell | null,
+): GridPos | null {
+  const homeDist = chebyshev(from, playerPos);
+  const passable = (p: GridPos) => !isBlocked(cur.board, p.x, p.y);
+  let best: GridPos | null = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (!diagonalOpen(passable, from.x, from.y, dx, dy)) continue;
+      const q = { x: from.x + dx, y: from.y + dy };
+      if (!passable(q) || isOccupied(cur, q, selfId)) continue;
+      if (well) {
+        const dFrom = chebyshev(from, well.center);
+        const dTo = chebyshev(q, well.center);
+        if (dFrom <= GRAV_WELL_RADIUS && dTo > GRAV_WELL_RADIUS) continue;
+        if (dFrom > GRAV_WELL_RADIUS && dTo > dFrom) continue;
+      }
+      if (chebyshev(q, playerPos) <= homeDist) continue;
+      if (!best || fartherCandidate(best, q, playerPos) === q) best = q;
+    }
+  }
+  return best;
+}
+
+function inAttackPosition(cur: CombatState, pos: GridPos, stats: EnemyType): boolean {
+  if (chebyshev(pos, cur.player.pos) > stats.attackRange) return false;
+  return stats.attackRange === 1 || losClear(cur.board, pos, cur.player.pos);
+}
+
+function opensApproach(
+  cur: CombatState,
+  selfId: string,
+  q: GridPos,
+  playerPos: GridPos,
+  homeDist: number,
+  phaseWalls: boolean,
+  leaps = false,
+): boolean {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const r = { x: q.x + dx, y: q.y + dy };
+      const passable = phaseWalls
+        ? cur.board[r.y]?.[r.x] !== undefined
+        : !isBlocked(cur.board, r.x, r.y);
+      if (!passable) continue;
+      if (isOccupied(cur, r, selfId) && !(leaps && friendlyOccupied(cur, r, selfId))) continue;
+      if (chebyshev(r, playerPos) < homeDist) return true;
+    }
+  }
+  return false;
+}
+
