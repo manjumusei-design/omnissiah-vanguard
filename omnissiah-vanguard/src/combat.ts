@@ -3276,3 +3276,289 @@ function markTarget(state: CombatState, _enemy: Fighter): CombatEvent[] {
   applyStatus(state.player, 'marked', 1);
   return [{ type: 'status', unitId: 'player', status: 'marked' }];
 }
+
+export function overwatchReaction(
+  state: CombatState,
+  enemy: Fighter,
+  startedAdjacent: boolean,
+  moved: boolean,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  if (
+    !moved
+    || startedAdjacent
+    || !state.overwatchArmed
+    || state.player.hp <= 0
+    || enemy.hp <= 0
+    || chebyshev(enemy.pos, state.player.pos) !== 1
+  ) {
+    return { state, events: [] };
+  }
+  const reaction = resolveAttack(state, state.player, enemy, OVERWATCH_DAMAGE, rng);
+  reaction.state.overwatchArmed = false;
+  const strike = reaction.events.find(
+    (event): event is Extract<CombatEvent, { type: 'attack' }> => event.type === 'attack',
+  );
+  if (strike) strike.strike = 'overwatch';
+  return reaction;
+}
+
+function runEnemyActivation(
+  cur: CombatState,
+  enemy: Fighter,
+  plan: EnemyPlan,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  if (plan.attackTarget) {
+    applyHazardTick(state, enemy, events, rng);
+    if (enemy.hp > 0) {
+      const marked = MARKERLIGHT_TYPES.has(enemy.typeId)
+        ? statusStacks(state.player, 'marked')
+        : 0;
+      const rust = weakenCount(enemy);
+      const damage = enemyStrikeDamage(state, enemy, marked);
+      takeBrand(state, enemy);
+      if (marked > 0) removeStatus(state.player, 'marked');
+      const memento = mementoArmed(enemy);
+      if (memento) {
+        removeStatus(enemy, 'marked');
+        enemy.mementoSpent = true;
+      }
+      const result = resolveAttack(
+        state,
+        enemy,
+        state.player,
+        damage,
+        rng,
+        enemyStats(enemy.typeId).ignoresRearBonus === true ? { ignoreRear: true } : {},
+      );
+      state = result.state;
+      const strike = result.events.find(
+        (event): event is Extract<CombatEvent, { type: 'attack' }> =>
+          event.type === 'attack' && event.attackerId === enemy.id,
+      );
+      if (strike) {
+        Object.assign(strike, rustNotes(rust));
+        if (memento) {
+          strike.memento = DEATHMARK_CRITICAL;
+          strike.nominal = strike.nominal ?? strike.damage;
+        }
+      }
+      events.push(...result.events);
+      events.push(...chaosOnHitStatus(state, enemy, strike !== undefined && strike.mirrored !== true));
+      if (enemy.typeId === 'ork-nob') {
+        const dealt = result.events.reduce(
+          (sum, e) => e.type === 'attack' && e.attackerId === enemy.id ? sum + e.damage : sum,
+          0,
+        );
+        const fresh = state.enemies.find((e) => e.id === enemy.id);
+        if (fresh) fresh.woundsDealt = (fresh.woundsDealt ?? 0) + dealt;
+      }
+    }
+  } else {
+    const startedAdjacent = chebyshev(enemy.pos, state.player.pos) === 1;
+    if (plan.movePath.length > 0) {
+      const path = plan.movePath;
+      const trail = gasTrailTiles(state, enemy, path);
+      enemy.pos = path[path.length - 1]!;
+      enemy.facing = facingFromDelta(state.player.pos.x - enemy.pos.x, state.player.pos.y - enemy.pos.y);
+      events.push({ type: 'move', unitId: enemy.id, path });
+      for (const tile of trail) {
+        state.timedHazards.push({ tile, turnsLeft: GAS_CLOUD_TURNS });
+        events.push({ type: 'hazardIgnite', tile });
+      }
+    }
+    const reaction = overwatchReaction(state, enemy, startedAdjacent, plan.movePath.length > 0, rng);
+    state = reaction.state;
+    events.push(...reaction.events);
+    const mover = state.enemies.find((e) => e.id === enemy.id);
+    if (mover) applyHazardTick(state, mover, events, rng);
+  }
+  return { state, events };
+}
+
+function consumeRearm(enemy: Fighter): boolean {
+  if ((enemy.rearmTurns ?? 0) <= 0) return false;
+  enemy.rearmTurns = (enemy.rearmTurns ?? 0) - 1;
+  return true;
+}
+
+function runCrisisSuitTurn(
+  cur: CombatState,
+  suit: Fighter,
+  stasis: boolean,
+  well: GravWell | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  const pending = state.pendingTelegraph;
+  const barrageStruck = pending !== null
+    && pending.pattern === 'barrage'
+    && pending.owner !== 'commander'
+    && state.player.hp > 0
+    && pending.tiles.includes(tileKey(state.player.pos.x, state.player.pos.y));
+  if (barrageStruck) {
+    const barrageRust = weakenCount(suit);
+    const damage = Math.max(0, CRISIS_BARRAGE_DAMAGE + takeBrand(state, suit) - barrageRust);
+    const wound = applyWound(state, state.player, damage, false, rng);
+    events.push({
+      type: 'damage',
+      unitId: 'player',
+      amount: wound.dealt,
+      ...woundNotes(wound),
+      ...rustNotes(barrageRust),
+      killed: state.player.hp === 0,
+      sourceId: suit.id,
+    });
+  }
+  if (state.pendingTelegraph?.owner !== 'commander') state.pendingTelegraph = null;
+  const suitRef = state.enemies.find((e) => e.id === suit.id);
+  if (!suitRef || state.player.hp <= 0) return { state, events };
+  if (barrageStruck) suitRef.rearmTurns = TELEGRAPH_REARM_TURNS;
+  if (chebyshev(suitRef.pos, state.player.pos) >= CRISIS_BARRAGE_RANGE) {
+    applyHazardTick(state, suitRef, events, rng);
+    const live = state.enemies.find((e) => e.id === suit.id);
+    if (live && !consumeRearm(live)) {
+      const tiles = sweepTiles(
+        state.board,
+        state.player.pos,
+        rng() < 0.5 ? 'row' : 'column',
+        CRISIS_BARRAGE_WIDTH,
+      );
+      state.pendingTelegraph = { tiles: [...tiles], pattern: 'barrage' };
+      events.push({ type: 'telegraph', tiles: [...tiles], pattern: 'barrage' });
+    }
+    return { state, events };
+  }
+  return runEnemyActivation(state, suitRef, planEnemy(state, suitRef, stasis, well), rng);
+}
+
+function telegraphEscapable(state: CombatState, tiles: string[]): boolean {
+  const occupied = [...state.enemies.filter((e) => e.hp > 0), ...state.turrets].map((f) => f.pos);
+  return reach(state.board, state.player.pos, MOVE_RANGE, occupied).some(
+    (p) => !tiles.includes(tileKey(p.x, p.y)) && !isOccupied(state, p, 'player'),
+  );
+}
+
+function runCommanderTurn(
+  cur: CombatState,
+  suit: Fighter,
+  stasis: boolean,
+  well: GravWell | null.
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const plan = commanderPlan(cur, suit);
+  const events: CombatEvent[] = [];
+  let state = cur;
+  if (!plan.plasmaStrike) applyHazardTick(state, suit, events, rng);
+  if (suit.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  const reaction = overwatchReaction(
+    state,
+    suit,
+    chebyshev(suit.pos, state.player.pos) === 1,
+    plan.pattern === 'shift' && plan.shiftTo !== null,
+    rng,
+  );
+  state = reaction.state;
+  events.push(...reaction.events);
+  if (suit.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  const weaken = weakenCount(suit);
+  for (const attack of plan.attacks) {
+    if (state.player.hp <= 0) break;
+    const damage = Math.max(0, attack.damage + takeBrand(state, suit) - weaken);
+    if (attack.kind === 'claw') {
+      const attacker = state.enemies.find((e) => e.id === suit.id)!;
+      attacker.facing = facingFromDelta(
+        state.player.pos.x - attacker.pos.x,
+        state.player.pos.y - attacker.pos.y,
+      );
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'attack',
+        attackerId: attacker.id,
+        targetId: 'player',
+        from: { ...attacker.pos },
+        damage: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(weaken),
+        rear: false,
+        killed: state.player.hp === 0,
+      });
+      if (state.player.hp > 0) events.push(...reapPush(state, attacker));
+    } else {
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'damage',
+        unitId: 'player',
+        amount: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(weaken),
+        killed: state.player.hp === 0,
+        sourceId: suit.id,
+      });
+    }
+  }
+  const ref = state.enemies.find((e) => e.id === suit.id);
+  if (!ref || state.player.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  if (plan.pattern === 'shift' && plan.shiftTo) {
+    ref.pos = { ...plan.shiftTo };
+    ref.facing = facingFromDelta(state.player.pos.x - ref.pos.x, state.player.pos.y - ref.pos.y);
+    events.push({ type: 'move', unitId: ref.id, path: [{ ...plan.shiftTo }] });
+  }
+  if (plan.telegraphTiles.length > 0) {
+    state.pendingTelegraph = {
+      tiles: [...plan.telegraphTiles],
+      pattern: plan.pattern === 'claw' ? 'claw' : 'cross',
+      owner: 'commander',
+      escapable: telegraphEscapable(state, plan.telegraphTiles),
+    };
+    events.push({
+      type: 'telegraph',
+      tiles: [...plan.telegraphTiles],
+      pattern: plan.pattern === 'claw' ? 'claw' : 'cross',
+    });
+  } else {
+    state.pendingTelegraph = null;
+  }
+  if (plan.pattern === 'plasma' || plan.pattern === 'claw'
+    || (plan.pattern === 'cross' && suit.variant === 'supreme'
+      && chebyshev(ref.pos, state.player.pos) < COMMANDER_CROSS_DISTANCE)) {
+    ref.commanderVolleys = (ref.commanderVolleys ?? 0) + 1;
+  }
+  if (plan.plasmaStrike) {
+    const acted = runEnemyActivation(state, ref, planEnemy(state, ref, stasis, well), rng);
+    state = acted.state;
+    events.push(...acted.events);
+  }
+  for (const summon of plan.escorts) {
+    const fresh = state.enemies.find((e) => e.id === suit.id);
+    if (!fresh) break;
+    fresh.commanderReinforced = true;
+    const unitId = `e${state.nextUnitId}`;
+    state.nextUnitId += 1;
+    state.enemies.push({
+      id: unitId,
+      typeId: summon.typeId,
+      pos: { ...summon.pos },
+      hp: ENEMY_TYPES[summon.typeId].maxHp,
+      facing: facingFromDelta(state.player.pos.x - summon.pos.x, state.player.pos.y - summon.pos.y),
+      armor: 0,
+      statuses: [],
+      reanimated: false,
+    });
+    events.push({ type: 'spawn', typeId: summon.typeId, unitId, pos: { ...summon.pos } });
+  }
+  return { state, events };
+}
