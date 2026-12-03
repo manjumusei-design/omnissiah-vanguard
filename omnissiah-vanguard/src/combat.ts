@@ -2733,3 +2733,342 @@ export function enemyTurn(
   }
   return { state: cur, events };
 }
+
+export interface EnemyPlan {
+  movePath: GridPos[];
+  attakTarget: string | null;
+}
+
+export interface EnemyPlanner {
+  plan?: (state: CombatState, enemy: Fighter, stasis: boolean, well: GravWell | null) => EnemyPlan;
+  runTurn?: (
+    state: CombatState,
+    enemy: Fighter,
+    stasis: boolean,
+    well: GravWell | null,
+    rng: () => number,
+  ) => { state: CombatState; events: CombatEvent[] };
+  afterAttack?: (state: CombatState, enemy: Fighter) => CombatEvent[];
+}
+
+export const ENEMY_PLANNERS: Partial<Record<EnemyTypeId, EnemyPlanner>> = {
+  sentinel: {
+    runTurn: (state, enemy, _stasis, _well, rng) => runBossTurn(state, enemy, rng),
+  },
+  'congregation-core': {
+    runTurn: (state, enemy, _stasis, _well, rng) => runCongregationTurn(state, enemy, rng),
+  },
+  'congregation-satellite': {
+    plan: satellitePlan,
+    runTurn: (state, enemy, stasis, well, rng) => runSatelliteTurn(state, enemy, stasis, well, rng),
+  },
+  'xv8-crisis-suit': {
+    runTurn: (state, enemy, stasis, well, rng) =>
+      enemy.commander === true
+        ? runCommanderTurn(state, enemy, stasis, well, rng)
+        : runCrisisSuitTurn(state, enemy, stasis, well, rng),
+  },
+  warrior: { afterAttack: reapPush },
+  immortal: { afterAttack: overwatchStep },
+  'kroot-carnivore': { afterAttack: hitAndRunStep },
+  'canoptek-spyder': {
+    runTurn: (state, enemy, stasis, well, rng) => runSpyderTurn(state, enemy, stasis, well, rng),
+  },
+  'tomb-blade': {
+    plan: (state, enemy, stasis, well) => tombBladePlan(state, enemy, stasis, well),
+  },
+  'tau-pathfinder': { afterAttack: markTarget },
+  gretchin: { plan: gretchinPlan },
+  'ork-kommando': { afterAttack: hitAndRunStep },
+  'possessed-cantor': {
+    runTurn: (state, enemy, stasis, well, rng) => runCantorTurn(state, enemy, stasis, well, rng),
+  },
+  deathmark: {
+    runTurn: (state, enemy, stasis, well, rng) => runDeathmarkTurn(state, enemy, stasis, well, rng),
+  },
+};
+
+export function plannerFor(typeId: EnemyTypeId): EnemyPlanner {
+  return { ...DEFAULT_PLANNER, ...ENEMY_PLANNERS[typeId] };
+}
+
+const DEFAULT_PLANNER: EnemyPlanner = { plan: planEnemy };
+
+function run BossTurn(
+  cur: CombatState,
+  sentinel: Fighter,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  applyHazardTick(state, sentinel, events, rng);
+  if (sentinel.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  const plan = bossPlan(state, sentinel, rng);
+  if (plan.repair > 0 && !hasStatus(sentinel, 'suppressed')) {
+    sentinel.hp += plan.repair;
+    events.push({ type: 'repair', unitId: sentinel.id, amount: plan.repair });
+  }
+  const reaction = overwatchReaction(
+    state,
+    sentinel,
+    chebyshev(sentinel.pos, state.player.pos) === 1,
+    plan.pattern === 'shift' && plan.shiftTo !== null,
+    rng,
+  );
+  state = reaction.state;
+  events.push(...reaction.events);
+  if (sentinel.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  const weaken = weakenCount(sentinel);
+  for (const attack of plan.attacks) {
+    if (state.player.hp <= 0) break;
+    const damage = Math.max(0, attack.damage + takeBrand(state, sentinel) - weaken);
+    if (attack.kind === 'sweep') {
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'damage',
+        unitId: 'player',
+        amount: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(weaken),
+        killed: state.player.hp === 0,
+        sourceId: sentinel.id,
+      });
+    } else {
+      const attacker = state.enemies.find((e) => e.id === sentinel.id)!;
+      attacker.facing = facingFromDelta(
+        state.player.pos.x - attacker.pos.x,
+        state.player.pos.y - attacker.pos.y,
+      );
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'attack',
+        attackerId: attacker.id,
+        targetId: 'player',
+        from: { ...attacker.pos },
+        damage: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(weaken),
+        rear: false,
+        killed: state.player.hp === 0,
+      });
+      if (state.player.hp > 0) events.push(...reapPush(state, attacker));
+    }
+  }
+  const ref = state.enemies.find((e) => e.id === sentinel.id);
+  if (!ref || state.player.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  if (plan.pattern === 'rise') {
+    ref.awakened = true;
+    events.push({ type: 'reassemble', unitId: ref.id, pos: { ...ref.pos }, hp: ref.hp });
+  }
+  if (plan.pattern === 'shift' && plan.shiftTo) {
+    ref.pos = { ...plan.shiftTo };
+    ref.facing = facingFromDelta(state.player.pos.x - ref.pos.x, state.player.pos.y - ref.pos.y);
+    events.push({ type: 'move', unitId: ref.id, path: [{ ...plan.shiftTo }] });
+  }
+  if (plan.telegraphTiles.length > 0) {
+    const pattern = plan.pattern === 'claw' ? 'claw' : 'sweep';
+    state.pendingTelegraph = { tiles: [...plan.telegraphTiles], pattern };
+    events.push({ type: 'telegraph', tiles: [...plan.telegraphTiles], pattern });
+  } else {
+    state.pendingTelegraph = null;
+  }
+  for (const summon of plan.summons) {
+    const unitId = `e${state.nextUnitId}`;
+    state.nextUnitId += 1;
+    state.enemies.push({
+      id: unitId,
+      typeId: summon.typeId,
+      pos: { ...summon.pos },
+      hp: ENEMY_TYPES[summon.typeId].maxHp,
+      facing: facingFromDelta(state.player.pos.x - summon.pos.x, state.player.pos.y - summon.pos.y),
+      armor: 0,
+      statuses: [],
+      reanimated: false,
+    });
+    events.push({ type: 'spawn', typeId: summon.typeId, unitId, pos: { ...summon.pos } });
+  }
+  if (plan.mutations.length > 0) {
+    events.push({ type: 'boardMutate', tiles: [...plan.mutations] });
+  }
+  return { state, events };
+}
+
+function runCongregationTurn(
+  cur: CombatState,
+  core: Fighter,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  const ref = state.enemies.find((e) => e.id === core.id);
+  if (!ref) return { state, events };
+  applyHazardTick(state, ref, events, rng);
+  if (ref.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  if (ref.echoes === undefined) {
+    ref.echoes = drawEchoes([...state.deck, ...state.hand, ...state.discard], rng);
+  }
+  const plan = congregationPlan(state, core, rng);
+  const reaction = overwatchReaction(
+    state,
+    ref,
+    chebyshev(ref.pos, state.player.pos) === 1,
+    plan.pattern === 'shift' && plan.shiftTo !== null,
+    rng,
+  );
+  state = reaction.state;
+  events.push(...reaction.events);
+  if (ref.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  const weaken = weakenCount(core);
+  for (const attack of plan.attacks) {
+    if (state.player.hp <= 0) break;
+    const damage = Math.max(0, attack.damage + takeBrand(state, core) - weaken);
+    if (attack.kind === 'sweep') {
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'damage',
+        unitId: 'player',
+        amount: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(weaken),
+        killed: state.player.hp === 0,
+        sourceId: core.id,
+      });
+    } else {
+      const attacker = state.enemies.find((e) => e.id === core.id)!;
+      attacker.facing = facingFromDelta(
+        state.player.pos.x - attacker.pos.x,
+        state.player.pos.y - attacker.pos.y,
+      );
+      const wound = applyWound(state, state.player, damage, false, rng);
+      events.push({
+        type: 'attack',
+        attackerId: attacker.id,
+        targetId: 'player',
+        from: { ...attacker.pos },
+        damage: wound.dealt,
+        ...woundNotes(wound),
+        ...rustNotes(weaken),
+        rear: false,
+        killed: state.player.hp === 0,
+      });
+      if (state.player.hp > 0) events.push(...reapPush(state, attacker));
+    }
+  }
+  const live = state.enemies.find((e) => e.id === core.id);
+  if (!live || state.player.hp <= 0) {
+    if (state.pendingTelegraph) state.pendingTelegraph = null;
+    return { state, events };
+  }
+  if (plan.pattern === 'cranz') {
+    live.cranzSung = true;
+    if (!hasRelicHook(state.relics, 'sanctifiedPersist')) {
+      state.sanctified = state.sanctified.filter((key) => !plan.mutations.includes(key));
+    }
+    events.push({ type: 'reassemble', unitId: live.id, pos: { ...live.pos }, hp: live.hp });
+    if (plan.mutations.length > 0) {
+      events.push({ type: 'boardMutate', tiles: [...plan.mutations] });
+    }
+    state.pendingTelegraph = null;
+    return { state, events };
+  }
+  if (plan.pattern === 'shift' && plan.shiftTo) {
+    live.pos = { ...plan.shiftTo };
+    live.facing = facingFromDelta(state.player.pos.x - live.pos.x, state.player.pos.y - live.pos.y);
+    events.push({ type: 'move', unitId: live.id, path: [{ ...plan.shiftTo }] });
+  }
+  if (plan.telegraphTiles.length > 0) {
+    const pattern = plan.pattern === 'claw' ? 'claw' : 'sweep';
+    state.pendingTelegraph = { tiles: [...plan.telegraphTiles], pattern };
+    events.push({ type: 'telegraph', tiles: [...plan.telegraphTiles], pattern });
+  } else {
+    state.pendingTelegraph = null;
+  }
+  return { state, events };
+}
+
+function runSatelliteTurn(
+  cur: CombatState,
+  satellite: Fighter,
+  stasis: boolean,
+  well: GravWell | null,
+  rng: () => number,
+): { state: CombatState; events: CombatEvent[] } {
+  const events: CombatEvent[] = [];
+  let state = cur;
+  const ref = state.enemies.find((e) => e.id === satellite.id);
+  if (!ref) return { state, events };
+  ref.activationCount = (ref.activationCount ?? 0) + 1;
+  const echoIndex = state.pendingEchoes.findIndex((e) => e.casterId === ref.id);
+  if (echoIndex !== -1) {
+    const echo = state.pendingEchoes.splice(echoIndex, 1)[0]!;
+    events.push(...resolveEcho(state, ref, echo, rng));
+    if (state.player.hp <= 0) return { state, events };
+  }
+  const core = state.enemies.find((e) => e.typeId === 'congregation-core' && e.hp > 0);
+  const casting = core !== undefined
+    && (core.echoes?.length ?? 0) > 0
+    && (core!.cranzSung === true || core!.variant === 'deep' || (ref.activationCount ?? 0) % 2 === 1);
+  if (casting) events.push(...castEcho(state, ref, core!));
+  const acted = runEnemyActivation(state, ref, satellitePlan(state, ref, stasis, well), rng);
+  state = acted.state;
+  events.push(...acted.events);
+  return { state, events };
+}
+
+function satellitePlan(
+  cur: CombatState,
+  enemy: Fighter,
+  stasis: boolean,
+  well: GravWell | null,
+): EnemyPlan {
+  const stats = stasised(enemyStats(enemy.typeId), stasis);
+  if (hasStatus(enemy, 'scrambled')
+    || well !== null
+    || (stats.retreatBelowHp !== undefined && enemy.hp < stats.retreatBelowHp)) {
+    return planEnemy(cur, enemy, stasis, well);
+  }
+  const dist = chebyshev(enemy.pos, cur.player.pos);
+  if (dist <= stats.attackRange
+    && (stats.attackRange === 1 || losClear(cur.board, enemy.pos, cur.player.pos))) {
+    return { movePath: [], attackTarget: cur.player.id };
+  }
+  return { movePath: routeApproach(cur, enemy, stats), attackTarget: null };
+}
+
+function castEcho(state: CombatState, satellite: Fighter, core: Fighter): CombatEvent[] {
+  const echoes = core.echoes ?? [];
+  const effect = distortVerb(echoes[(satellite.echoCasts ?? 0) % echoes.length]!);
+  satellite.echoCasts = (satellite.echoCasts ?? 0) + 1;
+  const pending: PendingEcho = {
+    id: nextEchoId(state),
+    casterId: satellite.id,
+    effect,
+    tiles: echoTiles(state, satellite, effect),
+    damage: ECHO_DAMAGE,
+  };
+  state.pendingEchoes.push(pending);
+  return [{ type: 'telegraph', tiles: [...pending.tiles], pattern: 'echo' }];
+}
+
+function nextEchoId(state: CombatState): string {
+  const max = state.pendingEchoes.reduce(
+    (m, e) => Math.max(m, Number(e.id.slice('echo-'.length)) || 0),
+    0,
+  );
+  return `echo-${max + 1}`;
+}
