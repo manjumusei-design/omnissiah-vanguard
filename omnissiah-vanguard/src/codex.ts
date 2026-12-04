@@ -431,7 +431,7 @@ export interface GlossaryEntry {
   term: string;
   text: string;
 }
-
+//used AI for this section cuz i dont think much people would read the lore anyways and its good to have a consistent source of skill reflection coming from code
 export const GLOSSARY: GlossaryEntry[] = [
   {
     term: 'SANCTIFIED GROUND',
