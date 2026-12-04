@@ -81,3 +81,45 @@ const CONSOLE_CHANCE = 0.35;
 const CORRIDOR_REACH = 6;
 const CORRIDOR_BENDS = 1;
 
+export function floorGridSize(floorNumber: number): { w: number; h: number } {
+  return floorNumber <= 2 ? { ...SMALL_GRID } : { ...LARGE_GRID };
+}
+
+export function generateFloor(floorNumber: number, rng: () => number, biome: BiomeId = 'tomb'): DungeonFloor {
+  const { w: gridW, h: gridH } = floorGridSize(floorNumber);
+  const combatSizes = floorNumber <= 2 ? SMALL_ROOM : LARGE_ROOM;
+  const vaultSizes = floorNumber <= 2 ? SMALL_VAULT_ROOM : LARGE_VAULT_ROOM;
+  const branches = MIN_COMBAT_ROOMS + Math.floor(rng() * (MAX_COMBAT_ROOMS - MIN_COMBAT_ROOMS + 1));
+  for (let attempt = 0; attempt < GEN_ATTEMPTS; attempt++) {
+    const plan = assemblePlan({
+      gridW,
+      gridH,
+      branches,
+      combatSizes,
+      vaultSizes,
+      freeTileFloor: FREE_ROOM_TILES,
+      biome,
+      rng,
+    });
+    if (plan) return plan;
+  }
+  return fallbackFloor(floorNumber, gridW, gridH, vaultSizes, biome, rng);
+}
+
+interface RoomSizes {
+  minW: number;
+  maxW: number;
+  minH: number;
+  maxH: number;
+}
+
+interface PlanSpec {
+  gridW: number;
+  gridH: number;
+  branches: number;
+  combatSizes: RoomSizes;
+  vaultSizes: RoomSizes;
+  freeTileFloor: number;
+  biome: BiomeId;
+  rng: () => number;
+}
