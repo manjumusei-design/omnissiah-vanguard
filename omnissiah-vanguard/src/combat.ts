@@ -3817,3 +3817,174 @@ function opensApproach(
   return false;
 }
 
+function friendlyOccupied(state: CombatState, pos: GridPos, selfId: string): boolean {
+  return state.enemies.some(
+    (e) => e.hp > 0 && e.id !== selfId && e.pos.x === pos.x && e.pos.y === pos.y,
+  );
+}
+
+function betterStep(
+  a: GridPos,
+  aOpens: boolean,
+  b: GridPos,
+  bOpens: boolean,
+  playerPos: GridPos,
+): boolean {
+  const da = chebyshev(a, playerPos);
+  const db = chebyshev(b, playerPos);
+  if (da !== db) return db < da;
+  if (aOpens !== bOpens) return bOpens;
+  if (a.y !== b.y) return b.y < a.y;
+  return b.x < a.x;
+}
+
+function greedyStep(
+  cur: CombatState,
+  selfId: string,
+  from: GridPos,
+  playerPos: GridPos,
+  phaseWalls: boolean,
+  well: GravWell | null = null,
+): GridPos | null {
+  const homeDist = chebyshev(from, playerPos);
+  const passable = phaseWalls
+    ? (p: GridPos) => cur.board[p.y]?.[p.x] !== undefined
+    : (p: GridPos) => !isBlocked(cur.board, p.x, p.y);
+  const leaps = enemyLeapsFriends(cur, selfId);
+  let best: GridPos = { ...from };
+  let bestOpens = false;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (!diagonalOpen(passable, from.x, from.y, dx, dy)) continue;
+      const q = { x: from.x + dx, y: from.y + dy };
+      if (!passable(q)) continue;
+      if (isOccupied(cur, q, selfId) && !(leaps && friendlyOccupied(cur, q, selfId))) continue;
+      if (selfBurningMover(cur, selfId) && burnsOccupant(cur, q)) continue;
+      if (well) {
+        const dFrom = chebyshev(from, well.center);
+        const dTo = chebyshev(q, well.center);
+        if (dFrom <= GRAV_WELL_RADIUS && dTo > GRAV_WELL_RADIUS) continue;
+        if (dFrom > GRAV_WELL_RADIUS && dTo > dFrom) continue;
+      }
+      const opens = opensApproach(cur, selfId, q, playerPos, homeDist, phaseWalls, leaps);
+      if (betterStep(best, bestOpens, q, opens, playerPos)) {
+        best = q;
+        bestOpens = opens;
+      }
+    }
+  }
+  return best;
+}
+
+function enemyLeapsFriends(state: CombatState, selfId: string): boolean {
+  const enemy = state.enemies.find((e) => e.id === selfId);
+  return enemy !== undefined && enemyStats(enemy.typeId).leapsFriends === true;
+}
+
+function selfBurningMover(state: CombatState, selfId: string): boolean {
+  const enemy = state.enemies.find((e) => e.id === selfId);
+  if (enemy === undefined) return false;
+  const stats = enemyStats(enemy.typeId);
+  return stats.attackRange > 1 && stats.hover !== true;
+}
+
+function burnsOccupant(state: CombatState, pos: GridPos): boolean {
+  return isHazardTile(state, pos)
+    || (tileAt(state.board, pos) === 'vent' && ventArmed(state.turnCount));
+}
+
+function betterCandidate(a: GridPos, b: GridPos, playerPos: GridPos): GridPos {
+  const da = chebyshev(a, playerPos);
+  const db = chebyshev(b, playerPos);
+  if (da !== db) return da < db ? a : b;
+  if (a.y !== b.y) return a.y < b.y ? a : b;
+  return a.x < b.x ? a : b;
+}
+
+export function threatFor(state: CombatState, enemy: Fighter): Set<string> {
+  if (hasStatus(enemy, 'scrambled')) return new Set<string>();
+  const stats = enemyStats(enemy.typeId);
+  const retreatsUnconditionally = enemy.typeId === 'gretchin'
+    ? orkBloodSpilled(state)
+    : stats.retreatBelowHp !== undefined && enemy.hp < stats.retreatBelowHp;
+  if (retreatsUnconditionally) return new Set<string>();
+  const moveRange = state.stasisTurns > 0 ? Math.max(1, stats.moveRange - 1) : stats.moveRange;
+  const allies = state.enemies
+    .filter((e) => e.hp > 0 && e.id !== enemy.id)
+    .map((e) => e.pos);
+  const occupied: GridPos[] = [state.player.pos, ...allies];
+  const leapThrough = stats.leapsFriends === true
+    ? (p: GridPos) => allies.some((a) => a.x === p.x && a.y === p.y)
+    : undefined;
+  const phasing = phaseShiftTurn(state, enemy);
+  const well = phasing ? null : state.gravWell && state.gravWell.turnsLeft > 0 ? state.gravWell : null;
+  const trappedOutside = well !== null && chebyshev(enemy.pos, well.center) > GRAV_WELL_RADIUS;
+  const moveCap = well === null
+    ? Infinity
+    : trappedOutside ? chebyshev(enemy.pos, well.center) : GRAV_WELL_RADIUS;
+  const threat = new Set<string>();
+  const destinations = reach(
+    state.board,
+    enemy.pos,
+    moveRange,
+    occupied,
+    stats.phases === true || phasing,
+    leapThrough,
+  ).filter((p) => well === null || chebyshev(p, well.center) <= moveCap);
+  for (const source of destinations) {
+    if (trappedOutside && source.x === enemy.pos.x && source.y === enemy.pos.y) continue;
+    for (let dy = -stats.attackRange; dy <= stats.attackRange; dy++) {
+      for (let dx = -stats.attackRange; dx <= stats.attackRange; dx++) {
+        const tile = { x: source.x + dx, y: source.y + dy };
+        if (isBlocked(state.board, tile.x, tile.y)) continue;
+        if (stats.attackRange > 1 && !losClear(state.board, source, tile)) continue;
+        threat.add(tileKey(tile.x, tile.y));
+      }
+    }
+  }
+  return threat;
+}
+
+export function computeThreatCounts(
+  state: CombatState,
+  enemies: readonly Fighter[] = state.enemies,
+): Map<string, number> {
+  const strikes = new Map<string, number>();
+  const markerlit = new Set<string>();
+  for (const enemy of enemies) {
+    if (enemy.hp <= 0) continue;
+    const damage = enemyStrikeDamage(state, enemy);
+    if (damage <= 0) continue;
+    for (const key of threatFor(state, enemy)) {
+      strikes.set(key, (strikes.get(key) ?? 0) + damage);
+      if (MARKERLIGHT_TYPES.has(enemy.typeId)) markerlit.add(key);
+    }
+  }
+  const marked = statusStacks(state.player, 'marked');
+  if (marked > 0) {
+    for (const key of markerlit) {
+      strikes.set(key, (strikes.get(key) ?? 0) + marked);
+    }
+  }
+  for (const echo of state.pendingEchoes) {
+    for (const key of echo.tiles) {
+      strikes.set(key, (strikes.get(key) ?? 0) + ECHO_DAMAGE);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const [key, damage] of strikes) {
+    counts.set(key, Math.max(0, damage - state.player.armor));
+  }
+  for (const key of armedVentTiles(state)) {
+    counts.set(key, (counts.get(key) ?? 0) + VENT_DAMAGE);
+  }
+  for (const hazard of state.timedHazards) {
+    counts.set(hazard.tile, (counts.get(hazard.tile) ?? 0) + HAZARD_DAMAGE);
+  }
+  return counts;
+}
+
+export function computeAllThreat(state: CombatState): Set<string> {
+  return new Set(computeThreatCounts(state).keys());
+}
