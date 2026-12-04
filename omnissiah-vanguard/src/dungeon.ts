@@ -950,3 +950,99 @@ export function combatThresholdRoom(floor: DungeonFloor, pos: GridPos): Room | n
   const room = roomAt(floor, pos);
   return room !== null && room.type === 'combat' && room.cleared !== true ? room : null;
 }
+
+export function roomBoard(floor: DungeonFloor, room: Room): TileKind[][] {
+  const board = floor.board.map((row) => [...row]);
+  for (let y = 0; y < board.length; y++) {
+    for (let x = 0; x < board[y]!.length; x++) {
+      if (x < room.x || x >= room.x + room.w || y < room.y || y >= room.y + room.h) {
+        board[y]![x] = 'wall';
+      }
+    }
+  }
+  return board;
+}
+
+export function computeVisibility(
+  floor: DungeonFloor,
+  playerPos: GridPos,
+): Set<string> {
+  const visible = new Set<string>();
+  for (const room of floor.rooms) {
+    if (roomTouches(floor, room, playerPos)) {
+      for (const p of roomTiles(room)) visible.add(tileKey(p.x, p.y));
+    }
+  }
+  for (const key of corridorReach(floor, playerPos)) visible.add(key);
+  for (const key of [...visible]) {
+    const [xs, ys] = key.split(',');
+    const p = { x: Number(xs), y: Number(ys) };
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const q = { x: p.x + dx, y: p.y + dy };
+        if (floor.board[q.y]?.[q.x] === 'wall') visible.add(tileKey(q.x, q.y));
+      }
+    }
+  }
+  return visible;
+}
+
+const CARDINALS: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+function isOpenTile(floor: DungeonFloor, x: number, y: number): boolean {
+  const kind = floor.board[y]?.[x];
+  return kind !== undefined && kind !== 'wall';
+}
+
+interface ReachNode {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  bends: number;
+  steps: number;
+}
+
+function corridorReach(floor: DungeonFloor, origin: GridPos): Set<string> {
+  const reached = new Set<string>();
+  const seen = new Set<string>([tileKey(origin.x, origin.y)]);
+  if (isOpenTile(floor, origin.x, origin.y) && !roomAt(floor, origin)) {
+    reached.add(tileKey(origin.x, origin.y));
+  }
+  const queue: ReachNode[] = CARDINALS.map(([dx, dy]) => ({
+    x: origin.x + dx,
+    y: origin.y + dy,
+    dx,
+    dy,
+    bends: 0,
+    steps: 1,
+  }));
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    if (node.steps > CORRIDOR_REACH) continue;
+    if (!isOpenTile(floor, node.x, node.y)) continue;
+    const key = tileKey(node.x, node.y);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!roomAt(floor, node)) reached.add(key);
+    for (const [dx, dy] of CARDINALS) {
+      if (dx === -node.dx && dy === -node.dy) continue;
+      const nextBends = node.bends + (dx === node.dx && dy === node.dy ? 0 : 1);
+      if (nextBends > CORRIDOR_BENDS) continue;
+      queue.push({ x: node.x + dx, y: node.y + dy, dx, dy, bends: nextBends, steps: node.steps + 1 });
+    }
+  }
+  return reached;
+}
+
+function roomTouches(floor: DungeonFloor, room: Room, playerPos: GridPos): boolean {
+  if (roomAt(floor, playerPos) === room) return true;
+  for (const p of roomTiles(room)) {
+    if (Math.abs(p.x - playerPos.x) + Math.abs(p.y - playerPos.y) === 1
+      && floor.board[p.y]?.[p.x] !== 'wall') {
+      return true;
+    }
+  }
+  return false;
+}
