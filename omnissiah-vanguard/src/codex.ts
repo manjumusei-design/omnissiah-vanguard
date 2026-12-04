@@ -364,7 +364,7 @@ export function codexStats(id: EnemyTypeId): CodexStats {
 export function mergeKills(stored: ReadonlySet<string>, killsByType: KillsByType): Set<string> {
   const merged = new Set(stored);
   for (const [typeId, count] of Object.entries(killsByType)) {
-    if ((count ?? 0) >0) merged.add(typeId);
+    if ((count ?? 0) > 0) merged.add(typeId);
   }
   return merged;
 }
@@ -399,8 +399,352 @@ export function nextCodexSelection(current: string | null, delta: number): strin
 }
 
 export interface CodexData {
-  killed: string [];
+  killed: string[];
   encountered: string[];
   sentinelPhase2: boolean;
 }
 
+
+export function parseCodex(raw: unknown): CodexData {
+  if (typeof raw !== 'object' || raw === null) return freshCodex();
+  const source = raw as Record<string, unknown>;
+  const killed = Array.isArray(source.killed)
+    ? source.killed.filter((id): id is string => typeof id === 'string')
+    : [];
+  const encountered = Array.isArray(source.encountered)
+    ? source.encountered.filter((id): id is string => typeof id === 'string')
+    : [];
+  return { killed, encountered, sentinelPhase2: source.sentinelPhase2 === true };
+}
+
+export function loadCodex(store: KVStore): CodexData {
+  try {
+    const raw = store.getItem(CODEX_KEY);
+    if (raw === null) return freshCodex();
+    return parseCodex(JSON.parse(raw));
+  } catch {
+    return freshCodex();
+  }
+}
+
+export interface GlossaryEntry {
+  term: string;
+  text: string;
+}
+
+export const GLOSSARY: GlossaryEntry[] = [
+  {
+    term: 'SANCTIFIED GROUND',
+    text: 'Brass-burned tiles the priest casts from. Attacks made from sanctified ground deal +2 damage (the Omnissiah Formula relic makes it +3). Consecrate, Consecrated Ground, Rite of Supplication, Twin Consecration and Doxology of the Deeps lay it down; it lasts the fight.',
+  },
+  {
+    term: 'SANCTIFY (RITE)',
+    text: 'The shrine rite that sanctifies one card: +1 damage on rites, +1 range on consecrations, +1 healing, +1 scan turn, and so on. A sanctified Veil of Mirrors blocks an extra hit. One rite per card, and every copy of that card carries it. A unified litany swallows the whole blessing: every effect of the fused rite rises by the sum of both halves\' bonuses, so a litany of two blessed rites gains +2 on each of its effects.',
+  },
+  {
+    term: 'TUNE (RITE)',
+    text: 'The shrine\'s alternate rite: a tuned card costs 1 less energy to cast for the rest of the run. One rite per card, and every copy of that card carries it.',
+  },
+  {
+    term: 'UPGRADING A CARD',
+    text: 'At a shrine or the forge sanctum, pick one card from your deck and choose one of two rites. SANCTIFY raises the card\'s primary number by one - more damage, more range, more healing - and gilds its art. TUNE cuts its energy cost by one for the rest of the run; the tune slots available each run are limited. One rite per visit, and every copy of the card carries the boon. The tags along a card\'s edge name what it has earned.',
+  },
+  {
+    term: 'RITE OF UNIFICATION',
+    text: 'The fourth shrine rite: 12 parts trades two unfused cards - or two copies of one - for a single fused litany that casts both halves in sequence at one deck slot fewer. The litany costs the cheaper half\'s energy (1 if both are free), keeps the first half\'s kind and the heavier HP cost, and can never be fused again.',
+  },
+  {
+    term: 'SCAN',
+    text: 'Enemy name plates, stats and the always-on threat overlay stay revealed for the scan\'s duration. Servo-Skull scans for 2 turns; Binharic Whispers for the rest of the fight.',
+  },
+  {
+    term: 'HAZARD TERRAIN',
+    text: 'Green-striped tiles. The floor burns whatever stands on it: the priest takes 2 damage ending a turn on one, each machine as its turn begins. Terrain hazards never fade.',
+  },
+  {
+    term: 'PHOSPHOR BURN',
+    text: 'Phosphor Blast ignites the struck tile for 2 enemy turns: the same 2-damage burn as hazard terrain, then the tile reverts to floor.',
+  },
+  {
+    term: 'GRAV-WELL',
+    text: 'For its duration the well pins the machines it holds: an enemy inside the 2-tile radius cannot end its move outside while the well stands, and enemies caught beyond it close the distance but may still end their move outside. Machines inside the radius still attack at full range.',
+  },
+  {
+    term: 'STASIS',
+    text: 'Stasis Hymn slows every machine: enemy move range drops by 1 (never below 1) for the stasis turns.',
+  },
+  {
+    term: 'SCRAMBLED',
+    text: 'A scrambled machine skips its entire next turn, then shakes the status off. Transonic Wave scrambles everything in its cone. When the priest takes the status instead, nothing is skipped: one hand card per stack locks shut for the turn - SCRAMBLED tags mark them - and those rites refuse to cast until a Choir Counter-Song consumes the lock and returns the card to play.',
+  },
+  {
+    term: 'CORRUPTED',
+    text: 'A corrupted fighter takes 2 damage as the priest\'s turn ends - the priest and the machines alike, once per round. Rad-Cleansing corrupts its target; Corruption Conversion and Sacred Unguents cleanse the priest, the transcendent tithe burns one stack per HP paid, and the fight\'s end burns away whatever remains - a swarm killed by it still splits.',
+  },
+  {
+    term: 'WEAKENED',
+    text: 'Each weakened stack strips 1 damage from the fighter\'s next attack (minimum 0), then the stack clears. Rite of Rust and Threnody of Rust apply stacks; multiple stacks stack.',
+  },
+  {
+    term: 'MIRRORED',
+    text: 'Veil of Mirrors: the next attack that would damage the priest deals 0 instead, and the veil burns out. A sanctified veil blocks one extra hit.',
+  },
+  {
+    term: 'ENTROPIC',
+    text: 'Entropic Imposition fixes 2 entropic stacks on a target, Dissolution Psalm fixes 1 on every alive enemy, and the Entropy Lattice relic fixes 1 per strike. Entropic Reckoning strips every stack and deals 1 damage per stack stripped, Entropy Cascade deals 2 more to an entropic target, and a machine carrying entropic stacks cannot knit its living metal closed. Entropy wears thin: every stack decays by 1 as each round closes.',
+  },
+  {
+    term: 'MARKED',
+    text: 'The Pathfinder\'s every ranged hit marks the priest, and any T\'au attack spends the marks at +1 damage per stack, consumed on the trigger. Firewall Litany cleanses every marked stack and deals 2 damage to each enemy per stack cleansed; the Deathmark\'s mark is its own memento - its next attack deals double, then the mark is spent.',
+  },
+  {
+    term: 'BRANDED',
+    text: 'Censure Mark brands a machine in range 2 with line of sight: its next attack deals 1 more damage, then the brand burns out. The threat overlay weights the branded machine heavier while the brand hangs.',
+  },
+  {
+    term: 'SUPPRESSED',
+    text: 'Suppression Hymn hangs suppression on a Tomb Sentinel or congregation core in range 3 with line of sight: the machine\'s living-metal repair does not resolve on the coming enemy turn, and the chorus cannot knit the core closed while it holds. The suppression burns off when the enemy turn ends.',
+  },
+  {
+    term: 'REAPING BLOW',
+    text: 'The Necron Warrior\'s melee shove: a hit drags its target one tile back along the swing, away from the warrior.',
+  },
+  {
+    term: 'REANIMATION PROTOCOLS',
+    text: 'A destroyed Necron Warrior or Immortal may knit itself upright once per fight - a coin-toss rise at half its stack, never below 3 HP. The protocols fire but once: burn the machine down again. A Congregation satellite runs the older rite on a visible clock: it drops where it fell, harmless and untargetable, and reassembles at half integrity after 2 full enemy turns - unless the core took damage in the turn the satellite died, in which case the signal is severed and nothing rises. Either way, once per satellite per fight.',
+  },
+  {
+    term: 'THE CHORUS',
+    text: 'At the Congregation fight\'s first enemy turn the core draws three distinct rites from the priest\'s own deck, and the satellites spend the fight casting them back distorted - one echo per casting turn, cycling through the three. Damage rites return as 2-damage strikes in the same shape; heal rites become core repair; armor rites become satellite plating; scan and veil rites become veiled stacks on the caster; stance rites become a free re-face; anything else lands as a plain 2-damage strike. Every echo is telegraphed and resolves on the satellite\'s next turn. When the data-cranz sings, the chorus casts every enemy turn.',
+  },
+  {
+    term: 'FISSION',
+    text: 'A destroyed Scarab Swarm bursts into two Scarab Fragments - faster, angrier, half-sized. The codex treats swarm and fragment as one entry.',
+  },
+  {
+    term: 'PHASING',
+    text: 'The Canoptek Wraith walks through walls, tracing straight lines to the priest - but it must end its move on open floor like anything else.',
+  },
+  {
+    term: 'REAR ARC',
+    text: 'Strikes from directly behind a machine deal 50% more damage. The Tomb Sentinel has no back.',
+  },
+  {
+    term: 'LIVING METAL',
+    text: 'The reprise Sentinel knits its own necrodermis closed: 2 HP repairs as its turn begins, unless entropic stacks still cling to it or it stands on sanctified ground. The threat overlay previews the repair while the machine stands uncorrupted and unhallowed.',
+  },
+  {
+    term: 'HP COST',
+    text: 'Some rites cost integrity instead of energy - the priest pays in blood for power. Overcharge Grid, Flesh Is Weak and Combat Stimulant all run hot.',
+  },
+  {
+    term: 'DATA-CRANZ',
+    text: 'The reclaimed archive a run is scored in - every felled machine and reclaimed rite feeds the count.',
+  },
+  {
+    term: 'INTEGRITY',
+    text: 'The priest\'s hull. Enemy blows burn it; at zero the run ends.',
+  },
+  {
+    term: 'PARTS',
+    text: 'Machine salvage reclaimed from the fallen - spent at the shrine and the conclave.',
+  },
+  {
+    term: 'WEAPON STANCES',
+    text: 'A stance is the priest\'s weapon posture for the whole fight. Zealot Stance adds +1 damage to every attack; Aegis Stance grants +1 armor each round but every attack deals 1 less (min 0). Casting a stance card switches the posture; a fresh fight resets it to standard.',
+  },
+  {
+    term: 'LUMEN STANCE',
+    text: 'The third weapon posture: entering Lumen grants 2 scan turns, and every cast made while it holds reveals the fog around its target tile. A fresh fight resets the posture to standard.',
+  },
+  {
+    term: 'OVERWATCH',
+    text: 'Overwatch Rite arms a reaction shot for one round: the first enemy that ENDS a move adjacent to the priest takes 3 damage before it acts, with the rear-arc bonus applying. An enemy that starts its activation already adjacent never triggers it. One shot per arming; it expires at the round reset.',
+  },
+  {
+    term: 'CHARGED CAST',
+    text: 'Plasma Vent and Raster Collapse lock a delayed strike on their target at cast time - range and line of sight are checked then, never again. The strike lands after the card\'s turns, through armor, with no rear arc. If the target dies first, the charge fizzles.',
+  },
+  {
+    term: 'COMBO',
+    text: 'Repeating a card kind within one player turn prices the repeat 1 energy less (min 0) - a second Rite after a Rite, a second Protocol after a Protocol. The discount stacks with Tune and relic discounts, and the window clears at the round reset. Stances chain as their own kind.',
+  },
+  {
+    term: 'CANTICLE',
+    text: 'Every canticle card feeds one choir count shared by the whole fight: each canticle sung adds 1, and Chorister Protocol raises it by 2. The count never resets while the fight runs, and every canticle reads it at the moment of casting - Canticle of Ignition deals 1 more damage per canticle already sung, Canticle of Absolution grants 1 more armor, and the Doxology of the Deeps reaches 1 tile further per 2 canticles sung. With the cantor doctrine leading the deck, the fifth canticle of a fight grants +1 energy at every round reset that follows.',
+  },
+  {
+    term: 'IMPERATIVE',
+    text: 'Datasmith protocols that bend turret behavior: the Imperative of the Conqueror raises every turret\'s damage for the rest of the fight, the Imperative of the Protector doubles the coming activation, and the cantor turret laid by Repair Cantor heals the priest after the enemy turn instead of firing.',
+  },
+  ...MODIFIER_IDS.map((id) => ({
+    term: FLOOR_MODIFIERS[id].name,
+    text: FLOOR_MODIFIERS[id].codexLine,
+  })),
+];
+
+export interface DoctrineDoc {
+  id: DoctrineId;
+  term: string;
+  text: string;
+}
+
+export const DOCTRINE_DOCS: DoctrineDoc[] = [
+  {
+    id: 'sanctifier',
+    term: 'SANCTIFIER',
+    text: 'Consecrate the ground you fight from: SANCTIFIED GROUND DEALS +3 on every rite cast from a hallowed tile while this doctrine leads the deck.',
+  },
+  {
+    id: 'lash-dancer',
+    term: 'LASH-DANCER',
+    text: 'The machine-spirit answers trespass with wrath: RITES DEAL +1 DAMAGE while this doctrine leads the deck.',
+  },
+  {
+    id: 'warden',
+    term: 'WARDEN',
+    text: 'Keep the plate closed: ARMOR EACH ROUND SCALES WITH WARDEN CARDS, and the flesh endures because the shell does.',
+  },
+  {
+    id: 'skirmisher',
+    term: 'SKIRMISHER',
+    text: 'Outpace the tomb: the skirmisher doctrine runs HAND SIZE 6, so every turn offers one more choice than the machines expect.',
+  },
+  {
+    id: 'litanist',
+    term: 'LITANIST',
+    text: 'Stack the scripture: STATUS APPLICATIONS GAIN +1 STACK while this doctrine leads the deck, and the machines drown in verse.',
+  },
+  {
+    id: 'entropy-weaver',
+    term: 'ENTROPY-WEAVER',
+    text: 'Wear decay as a shield: ENDING A TURN BELOW HALF HP GRANTS 1 ARMOR while this doctrine leads the deck, and the flesh endures because the shell does.',
+  },
+  {
+    id: 'purgation',
+    term: 'PURGATION',
+    text: 'Burn the sickness out of the machine: CLEANSING EFFECTS ALSO WEAKEN 1 while this doctrine leads the deck - every corruption cleanse, shield break and momentum denial leaves its target weakened in the passing.',
+  },
+  {
+    id: 'transcendent',
+    term: 'TRANSCENDENT',
+    text: 'The flesh is the last impurity: PAID HP CLEANSES 1 STACK while this doctrine leads the deck - every point of integrity offered to the Machine God burns one corrupted or entropic mark from the priest.',
+  },
+  {
+    id: 'cantor',
+    term: 'CANTOR',
+    text: 'The choir escalates: 5TH CANTICLE GRANTS +1 ENERGY EACH ROUND while this doctrine leads the deck - the fifth canticle of a fight sings its surplus into every round that follows.',
+  },
+  {
+    id: 'datasmith',
+    term: 'DATASMITH',
+    text: 'The Machine God speaks through the gun-servitors: TURRETS STRIKE 1 TILE FURTHER while this doctrine leads the deck - every servo-turret ranges one tile beyond its forged sight, and the imperatives answer to its datasmith alone.',
+  },
+];
+
+export interface AffixDoc {
+  id: AffixId;
+  term: string;
+  text: string;
+}
+
+export const AFFIX_DOCS: AffixDoc[] = [
+  {
+    id: 'necrodermis',
+    term: 'NECRODERMIS',
+    text: `Some gold-trimmed frames wake under a sheath of live metal that knits itself over the hull faster than a las-iteration can repeat. ${AFFIXES['necrodermis'].mechanic}; the label stack reads SHIELD n while any of it remains, and the codex does not lie about the count. Counterplay: spend small strikes stripping the sheath - a halved barrage is a barrage wasted - and hold your heavy rites until the counter reads SHIELD 0, for the fourth wound lands with full arithmetic.`,
+  },
+  {
+    id: 'phase-shift',
+    term: 'PHASE SHIFT',
+    text: `The dynasty gold-plates its displacer frames, and the plate lies about walls. ${AFFIXES['phase-shift'].mechanic}; on its phasing turns the threat overlay draws its reach straight through the masonry, because the overlay is honest even when the corridor is not. Counterplay: the cadence is fixed - every other turn - so punish the turns it must walk the long way, and never trust a wall for cover once the overlay admits the phase.`,
+  },
+  {
+    id: 'gas-vents',
+    term: 'GAS VENTS',
+    text: `A venting elite does not care where it walks; the tomb suffers for it. ${AFFIXES['gas-vents'].mechanic}, and each cloud burns until the end of the following enemy turn before it disperses. The clouds carry the timed-hazard visual and the threat overlay counts them. Counterplay: read the trail it leaves and do not chase through it - flank on ground it has not crossed, or let the pack walk its own fumes behind it.`,
+  },
+  {
+    id: 'zealot-protocol',
+    term: 'ZEALOT PROTOCOL',
+    text: `Gold-trim is a command rank, and the rank compels. ${AFFIXES['zealot-protocol'].mechanic}; the threat overlay weighs that pressure into every tile it threatens, so the number you read is the number that lands. Counterplay: starve the protocol - thin the room until the elite stands alone and it hits like a common machine, and never leave it witnesses to cheer.`,
+  },
+];
+
+export interface TerrainEntry {
+  id: string;
+  name: string;
+  text: string;
+}
+
+export const TERRAIN: TerrainEntry[] = [
+  {
+    id: 'vent',
+    name: 'VENT',
+    text: 'Machinery vents corrosive exhaust through these green-striped grates, clustered along chamber walls. The priest takes 2 damage ending a turn on one; each machine takes it as its turn begins. Vent grates never fade.',
+  },
+  {
+    id: 'burn',
+    name: 'PHOSPHOR BURN',
+    text: 'A Phosphor Blast strike ignites the floor where it lands. The burn scorches for the same 2-damage tick as hazard terrain and gutters out after two enemy turns, leaving plain floor behind.',
+  },
+  {
+    id: 'sanctified',
+    name: 'SANCTIFIED GROUND',
+    text: 'Consecrated brass-burned tiles. Attacks made from sanctified ground deal +2 damage (the Omnissiah Formula relic raises it to +3). Laid by Consecrate, Consecrated Ground, Rite of Supplication, Twin Consecration and Doxology of the Deeps; it lasts the fight.',
+  },
+  {
+    id: 'gravwell',
+    name: 'GRAV-WELL',
+    text: 'A Grav-Well distortion field pins every machine it catches: an enemy already inside the 2-tile radius cannot end its move outside while the well holds, and enemies caught beyond it close the distance but may end their move outside the radius. Machines inside the radius still attack at full range.',
+  },
+  {
+    id: 'shrine',
+    name: 'SHRINE',
+    text: 'A dormant votive shrine. Step to it to work one rite - Sanctify burns an upgrade into a card copy, Tune retunes one to cost less energy, Purge strips one from the deck, and the Rite of Unification spends 12 parts to fuse two unfused cards into one litany. Each shrine answers once.',
+  },
+  {
+    id: 'machinery',
+    name: 'MACHINERY',
+    text: 'Sealed machinery blocks and tomb walls stop every shot and every step alike, and break line of sight - neither rites nor reach pass through them. They never open, burn, or break.',
+  },
+  {
+    id: 'console',
+    name: 'CONSOLE',
+    text: 'A tomb-archivist console. Step onto it to draw its one grant per floor: 2 parts of salvage, and the next fight starts fully scanned - enemy plates, stats and threat. Then its protocols sleep until the floor reseals.',
+  },
+  {
+    id: 'reactor-vent',
+    name: 'REACTOR VENT',
+    text: 'A reactor vent of the swallowed foundry, still cycling pressure through its slotted grates on a rhythm its dead masters set. The vent is armed on every second turn and vented between; while armed, a machine activating on the grate takes 2 damage - the burn ignores armor - and the priest takes the same burn when his turn ends on the grate. The threat overlay marks the armed tile. While vented it lies dormant and harmless.',
+  },
+  {
+    id: 'datastack',
+    name: 'DATASTACK',
+    text: 'An archive stack of the swallowed explorator fleet, crammed with datum the tomb never digested. The stack blocks movement; step adjacent to draw one grant of scan intel - the next fight starts fully scanned - and salvage 2 parts, paid exactly as a console pays. One grant per floor; after that the stack sleeps.',
+  },
+];
+
+export function saveCodex(store: KVStore, data: CodexData): void {
+  try {
+    store.setItem(CODEX_KEY, JSON.stringify(data));
+  } catch {
+  }
+}
+
+export function mergeCodex(
+  previous: CodexData,
+  killsByType: KillsByType,
+  sentinelPhase2: boolean,
+  encounteredByType: KillsByType = {},
+): CodexData {
+  return {
+    killed: [...mergeKills(new Set(previous.killed), killsByType)],
+    encountered: [...mergeKills(new Set(previous.encountered), encounteredByType)],
+    sentinelPhase2: previous.sentinelPhase2 || sentinelPhase2,
+  };
+}
+
+export function terrainEntry(id: string): TerrainEntry | null {
+  return TERRAIN.find((entry) => entry.id === id) ?? null;
+}
