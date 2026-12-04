@@ -5,7 +5,6 @@ import { actOf } from './floorFlow';
 import { tileKey } from './threat';
 import type { EnemyTypeId } from './enemies';
 import type { GridPos } from './projection';
-import { buildEncounter } from './encounters';
 
 export interface EncounterSlot {
   typeId: EnemyTypeId;
@@ -117,4 +116,94 @@ export function buildEncounter(
     elite: i === eliteIndex,
     affix: i === eliteIndex ? eliteAffix : undefined,
   }));
+}
+
+function patrolRoster(biome: BiomeId, fightNumber: number, rng: () => number): EnemyTypeId[] {
+  if (fightNumber <= 1) {
+    return [...FLOOR_ONE_PACK_VARIANTS[Math.floor(rng() * FLOOR_ONE_PACK_VARIANTS.length)]!];
+  }
+  if (biome === 'tomb') {
+    return fightNumber === 2 ? ['scarab', 'warrior', 'scarab']
+      : fightNumber === 3 ? ['scarab', 'warrior', 'immortal']
+      : [...PATROL];
+  }
+  const count = fightNumber <= 3 ? 3 : 4;
+  return Array.from({ length: count }, () => FOUNDRY_PATROL[Math.floor(rng() * FOUNDRY_PATROL.length)]!);
+}
+
+export function sealEncounter(
+  floorNumber: number,
+  fightsWon: number,
+  rng: () => number,
+  biome: BiomeId = 'tomb',
+): EncounterSlot[] {
+  const floor = Number.isInteger(floorNumber) && floorNumber >= 1 ? floorNumber : 1;
+  const won = Number.isInteger(fightsWon) && fightsWon >= 0 ? fightsWon : 0;
+  return buildEncounter(floor, won + 1, rng, biome);
+}
+
+export function easeDeepPackHp(hp: number, floorNumber: number, isEliteLed = false): number {
+  if (floorNumber < (isEliteLed ? ELITE_PACK_FLOOR : DEEP_PACK_FLOOR)) return hp;
+  return Math.max(1, Math.round(hp * DEEP_PACK_EASING));
+}
+
+function mixTau(roster: EnemyTypeId[], pool: readonly EnemyTypeId[], rng: () => number): EnemyTypeId[] {
+  const mixed = [...roster];
+  const tauCount = Math.min(1 + Math.floor(rng() * MAX_TAU_PER_PATROL), mixed.length - 1);
+  for (let i = 0; i < tauCount; i++) {
+    mixed[Math.floor(rng() * mixed.length)] = pool[Math.floor(rng() * pool.length)]!;
+  }
+  return mixed;
+}
+
+function mixOrks(roster: EnemyTypeId[], rng: () => number): EnemyTypeId[] {
+  const mixed = [...roster];
+  const orkCount = Math.min(1 + Math.floor(rng() * MAX_ORKS_PER_PATROL), mixed.length - 1);
+  const open = mixed
+    .map((typeId, i) => (TAU_TYPES.includes(typeId) ? -1 : i))
+    .filter((i) => i >= 0);
+  for (let i = 0; i < orkCount && open.length > 0; i++) {
+    const slot = Math.floor(rng() * open.length);
+    mixed[open.splice(slot, 1)[0]!] = ORK_TYPES[Math.floor(rng() * ORK_TYPES.length)]!;
+  }
+  return mixed;
+}
+
+function mixChaos(roster: EnemyTypeId[], rng: () => number): EnemyTypeId[] {
+  const mixed = [...roster];
+  const chaosCount = Math.min(1 + Math.floor(rng() * MAX_CHAOS_PER_PATROL), mixed.length - 1);
+  const open = mixed
+    .map((typeId, i) => (TAU_TYPES.includes(typeId) ? -1 : i))
+    .filter((i) => i >= 0);
+  for (let i = 0; i < chaosCount && open.length > 0; i++) {
+    const slot = Math.floor(rng() * open.length);
+    mixed[open.splice(slot, 1)[0]!] = CHAOS_TYPES[Math.floor(rng() * CHAOS_TYPES.length)]!;
+  }
+  return mixed;
+}
+
+function inRect(pos: GridPos, rect: SpawnZone['rect']): boolean {
+  return pos.x >= rect.x && pos.x < rect.x + rect.w && pos.y >= rect.y && pos.y < rect.y + rect.h;
+}
+
+const MOVE_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [1, 1], [1, -1], [-1, 1], [-1, -1],
+];
+
+function reachableFightSpace(board: TileKind[][], start: GridPos): Set<string> {
+  const seen = new Set<string>([tileKey(start.x, start.y)]);
+  const queue: GridPos[] = [start];
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    for (const [dx, dy] of MOVE_DIRECTIONS) {
+      if (!diagonalOpen((p) => !isBlocked(board, p.x, p.y), node.x, node.y, dx, dy)) continue;
+      const next = { x: node.x + dx, y: node.y + dy };
+      const key = tileKey(next.x, next.y);
+      if (seen.has(key) || isBlocked(board, next.x, next.y)) continue;
+      seen.add(key);
+      queue.push(next);
+    }
+  }
+  return seen;
 }
