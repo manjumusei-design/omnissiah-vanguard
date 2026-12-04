@@ -29,7 +29,7 @@ import {
 } from './boss';
 import { type CardDef, type CardEffect } from './cards';
 import { DOCTRINES, doctrineSynergies, type DoctrineId } from './run';
-import { ENEMY_TYPES, CHAOS_IDS, ORK_IDS, type EnemyTypeId, type EnemyType, EnemyIdleAxis } from './enemies';
+import { ENEMY_TYPES, CHAOS_IDS, ORK_IDS, type EnemyTypeId, type EnemyType } from './enemies';
 import type { ModifierId } from './modifiers';
 import { hasRelicHook } from './relics';
 import type { GridPos } from './projection';
@@ -1132,15 +1132,15 @@ function applyBless(
 
 function purgationWeaken(target: Fighter): CombatEvent {
   applyStatus(target, 'weakened', 1);
-  return { type: 'status', unitId: target.id, status: 'weakened' } ;
+  return { type: 'status', unitId: target.id, status: 'weakened' };
 }
 
 function applyShieldBreak(
   state: CombatState,
-  effect: Extract<CardEffect, {kind: 'shieldBreal' }>,
+  effect: Extract<CardEffect, { kind: 'shieldBreak' }>,
   targetUnitId: string | null,
   rng: () => number,
-) : { state: CombatState; events: CombatEvent[] } | null {
+): { state: CombatState; events: CombatEvent[] } | null {
   const enemy = reachableEnemy(state, effect, targetUnitId);
   if (!enemy) return null;
   const next = cloneState(state);
@@ -1274,7 +1274,7 @@ function applyChoirCounterSong(
 
 function applyGainParts(
   state: CombatState,
-  effect: Extract<CardEffect, {kind: 'gainParts' }>,
+  effect: Extract<CardEffect, { kind: 'gainParts' }>,
 ): { state: CombatState; events: CombatEvent[] } {
   return { state: cloneState(state), events: [{ type: 'parts', amount: effect.amount }] };
 }
@@ -1288,7 +1288,7 @@ function applyDebtLedger(state: CombatState): { state: CombatState; events: Comb
 
 function applyCleanseSelf(
   state: CombatState,
-  effect: Extract<CardEffect, { kind: 'cleanseSelf' } >,
+  effect: Extract<CardEffect, { kind: 'cleanseSelf' }>,
 ): { state: CombatState; events: CombatEvent[] } {
   const next = cloneState(state);
   const events: CombatEvent[] = [];
@@ -1642,9 +1642,9 @@ export function forecastCastDamage(
       + (state.synergies.includes('sanctifier') ? 1 : 0)
       + (hasRelicHook(state.relics, 'formulaBonus+1') ? 1 : 0)
     : 0;
-    let base = 0;
-    let total = 0;
-    let found = false;
+  let base = 0;
+  let total = 0;
+  let found = false;
   let shield = target.affix === 'necrodermis' ? target.affixShield ?? 0 : 0;
   for (const raw of boostedCardEffects(card, upgradeBonus(state.upgrades, card.id))) {
     let effect = card.kind === 'Rite' && state.synergies.includes('lash-dancer')
@@ -1698,7 +1698,7 @@ function applySanctify(
       directedTile.y - state.player.pos.y,
     );
   }
-  const events: CombatEvent [] = [];
+  const events: CombatEvent[] = [];
   for (const tile of centers) {
     if (isBlocked(state.board, tile.x, tile.y)) continue;
     const key = tileKey(tile.x, tile.y);
@@ -2006,7 +2006,7 @@ function chaosOnHitStatus(state: CombatState, enemy: Fighter, landed: boolean): 
   return [];
 }
 
-function memetoArmed(enemy: Fighter): boolean {
+function mementoArmed(enemy: Fighter): boolean {
   return enemy.typeId === 'deathmark' && hasStatus(enemy, 'marked');
 }
 
@@ -2357,7 +2357,7 @@ export function applyBoardMutation(
 }
 
 function collapseMutation(state: CombatState, rng: () => number): string | null {
-  if (state.floorModifier !== 'collapse' || state.turnCount % COLLAPSE_CADENCE !== 0 ) return null;
+  if (state.floorModifier !== 'collapse' || state.turnCount % COLLAPSE_CADENCE !== 0) return null;
   const live = state.enemies.filter((e) => e.hp > 0);
   const occupied = new Set(
     [state.player, ...live].map((f) => tileKey(f.pos.x, f.pos.y))
@@ -2503,7 +2503,7 @@ function overwatchStep(state: CombatState, enemy: Fighter): CombatEvent[] {
   return events;
 }
 
-function fatherCandidate(a: GridPos, b: GridPos, playerPos: GridPos):
+function fartherCandidate(a: GridPos, b: GridPos, playerPos: GridPos): GridPos {
   const da = chebyshev(a, playerPos);
   const db = chebyshev(b, playerPos);
   if (da !== db) return da > db ? a : b;
@@ -2533,7 +2533,7 @@ export function endPlayerTurn(
   state: CombatState,
   rng: () => number = Math.random,
 ): { state: CombatState; events: CombatEvent[] } {
-  if (state.turn !== 'player') return { state, events: []};
+  if (state.turn !== 'player') return { state, events: [] };
   const next = cloneState(state);
   next.turn = 'enemy';
   next.discard.push(...next.hand);
@@ -2736,7 +2736,7 @@ export function enemyTurn(
 
 export interface EnemyPlan {
   movePath: GridPos[];
-  attakTarget: string | null;
+  attackTarget: string | null;
 }
 
 export interface EnemyPlanner {
@@ -2794,7 +2794,7 @@ export function plannerFor(typeId: EnemyTypeId): EnemyPlanner {
 
 const DEFAULT_PLANNER: EnemyPlanner = { plan: planEnemy };
 
-function run BossTurn(
+function runBossTurn(
   cur: CombatState,
   sentinel: Fighter,
   rng: () => number,
@@ -3153,7 +3153,7 @@ function resolveEcho(
 function tickReassembly(state: CombatState, events: CombatEvent[]): void {
   for (const enemy of state.enemies) {
     if (enemy.reassembling !== true) continue;
-    enemy.reassemblyTurns = (enemy.reassemblyTurns ?? 0) -1;
+    enemy.reassemblyTurns = (enemy.reassemblyTurns ?? 0) - 1;
     if (enemy.reassemblyTurns > 0) continue;
     enemy.reassembling = false;
     enemy.reanimated = true;
@@ -3167,7 +3167,7 @@ function tickReassembly(state: CombatState, events: CombatEvent[]): void {
 
 function runSpyderTurn(
   cur: CombatState,
-  spyder: Fighter
+  spyder: Fighter,
   stasis: boolean,
   well: GravWell | null,
   rng: () => number,
@@ -3190,7 +3190,7 @@ function runSpyderTurn(
   return { state, events };
 }
 
-function runDeathMarkTurn(
+function runDeathmarkTurn(
   cur: CombatState,
   deathmark: Fighter,
   stasis: boolean,
@@ -3272,7 +3272,7 @@ function runCantorTurn(
 }
 
 function markTarget(state: CombatState, _enemy: Fighter): CombatEvent[] {
-  if (state.player.hp <=0 || hasRelicHook(state.relics, 'markedImmune')) return [];
+  if (state.player.hp <= 0 || hasRelicHook(state.relics, 'markedImmune')) return [];
   applyStatus(state.player, 'marked', 1);
   return [{ type: 'status', unitId: 'player', status: 'marked' }];
 }
@@ -3447,7 +3447,7 @@ function runCommanderTurn(
   cur: CombatState,
   suit: Fighter,
   stasis: boolean,
-  well: GravWell | null.
+  well: GravWell | null,
   rng: () => number,
 ): { state: CombatState; events: CombatEvent[] } {
   const plan = commanderPlan(cur, suit);
@@ -3569,8 +3569,8 @@ function stasised(stats: EnemyType, stasis: boolean): EnemyType {
 
 function phaseShiftTurn(state: CombatState, enemy: Fighter): boolean {
   return enemy.affix === 'phase-shift'
-  && (enemy.phaseLock ?? 0) <= 0
-  && state.turnCount % PHASE_SHIFT_CADENCE === 0;
+    && (enemy.phaseLock ?? 0) <= 0
+    && state.turnCount % PHASE_SHIFT_CADENCE === 0;
 }
 
 function phasedStats(stats: EnemyType, stasis: boolean, phasing: boolean): EnemyType {
@@ -3764,7 +3764,7 @@ function retreatStep(
   selfId: string,
   from: GridPos,
   playerPos: GridPos,
-  well: Gravwell | null,
+  well: GravWell | null,
 ): GridPos | null {
   const homeDist = chebyshev(from, playerPos);
   const passable = (p: GridPos) => !isBlocked(cur.board, p.x, p.y);
