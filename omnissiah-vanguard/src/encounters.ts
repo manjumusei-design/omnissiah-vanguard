@@ -207,3 +207,115 @@ function reachableFightSpace(board: TileKind[][], start: GridPos): Set<string> {
   }
   return seen;
 }
+
+function hasReachableExit(
+  board: TileKind[][],
+  pos: GridPos,
+  reachable: Set<string>,
+  taken: ReadonlySet<string>,
+): boolean {
+  for (const [dx, dy] of MOVE_DIRECTIONS) {
+    if (!diagonalOpen((p) => !isBlocked(board, p.x, p.y), pos.x, pos.y, dx, dy)) continue;
+    const key = tileKey(pos.x + dx, pos.y + dy);
+    if (taken.has(key)) continue;
+    if (!isBlocked(board, pos.x + dx, pos.y + dy) && reachable.has(key)) return true;
+  }
+  return false;
+}
+
+export function spawnPlacements(
+  encounter: EncounterSlot[],
+  playerStart: GridPos,
+  board: TileKind[][],
+  rng: () => number,
+  zone?: SpawnZone,
+): SpawnPlacement[] {
+  const reachable = reachableFightSpace(board, playerStart);
+  const open: GridPos[] = [];
+  for (let y = 0; y < board.length; y++) {
+    for (let x = 0; x < board[y]!.length; x++) {
+      const pos = { x, y };
+      if (!isBlocked(board, x, y) && reachable.has(tileKey(x, y)) && chebyshev(pos, playerStart) > 1) {
+        open.push(pos);
+      }
+    }
+  }
+  let candidates = open;
+  if (zone) {
+    const inside = open.filter((p) => inRect(p, zone.rect));
+    candidates = inside.length >= encounter.length
+      ? inside
+      : [
+          ...inside,
+          ...open.filter(
+            (p) => !inRect(p, zone.rect) && chebyshev(p, zone.center) <= SPAWN_FALLBACK_RADIUS,
+          ),
+        ];
+  }
+  if (candidates.length < encounter.length) {
+    throw new Error('not enough open tiles for the encounter');
+  }
+  const order = [...candidates];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  const picked: GridPos[] = [];
+  const placements: SpawnPlacement[] = [];
+  for (const slot of encounter) {
+    const pos = pickSpawnTile(order, picked, playerStart, board, reachable, zone?.center ?? playerStart);
+    picked.push(pos);
+    placements.push({
+      typeId: slot.typeId,
+      pos,
+      elite: slot.elite,
+      facing: facingFromDelta(playerStart.x - pos.x, playerStart.y - pos.y),
+      affix: slot.affix,
+    });
+  }
+  return placements;
+}
+
+function pickSpawnTile(
+  order: GridPos[],
+  picked: GridPos[],
+  playerStart: GridPos,
+  board: TileKind[][],
+  reachable: Set<string>,
+  center: GridPos,
+): GridPos {
+  const taken = new Set(picked.map((p) => tileKey(p.x, p.y)));
+  taken.add(tileKey(playerStart.x, playerStart.y));
+  let bestIndex = -1;
+  let bestSpread = -1;
+  for (let i = 0; i < order.length; i++) {
+    if (!hasReachableExit(board, order[i]!, reachable, taken)) continue;
+    const spread = spreadOf(order[i]!, picked, playerStart);
+    if (spread > bestSpread) {
+      bestSpread = spread;
+      bestIndex = i;
+    }
+  }
+  if (bestIndex >= 0) return order.splice(bestIndex, 1)[0]!;
+  return nearestConnected(order, reachable, center);
+}
+
+function nearestConnected(order: GridPos[], reachable: Set<string>, center: GridPos): GridPos {
+  let bestIndex = 0;
+  let bestDistance = Infinity;
+  for (let i = 0; i < order.length; i++) {
+    if (!reachable.has(tileKey(order[i]!.x, order[i]!.y))) continue;
+    const distance = chebyshev(order[i]!, center);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = i;
+    }
+  }
+  return order.splice(bestIndex, 1)[0]!;
+}
+
+function spreadOf(pos: GridPos, picked: GridPos[], playerStart: GridPos): number {
+  let min = chebyshev(pos, playerStart);
+  for (const p of picked) min = Math.min(min, chebyshev(pos, p));
+  return min;
+}
