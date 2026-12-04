@@ -690,3 +690,263 @@ function tileHash(x: number, y: number): number {
   return h >>> 0;
 }
 
+export function decalAt(floor: DungeonFloor): Map<string, DecalKind> {
+  const decals = new Map<string, DecalKind>();
+  if (floor.rooms.some((r) => r.boss === true)) return decals;
+  const commanderArena = floor.rooms.some((r) => r.commander === true);
+  const cadence = commanderArena ? LANDING_PLATE_DENSITY : DECAL_DENSITY;
+  const doors = new Set(
+    computeDoors(floor).flatMap((door) => door.tiles.map((t) => tileKey(t.x, t.y))),
+  );
+  for (let y = 0; y < floor.board.length; y++) {
+    for (let x = 0; x < floor.board[y]!.length; x++) {
+      if (floor.board[y]![x] !== 'floor') continue;
+      if (floor.rooms.some((r) => r.center.x === x && r.center.y === y)) continue;
+      const key = tileKey(x, y);
+      if (doors.has(key)) continue;
+      const hash = tileHash(x, y);
+      if (hash % cadence !== 0) continue;
+      const kind: DecalKind = commanderArena ? 'cog' : (hash >>> 16 >= 0x8000 ? 'skull' : 'cog');
+      decals.set(key, kind);
+    }
+  }
+  return decals;
+}
+
+const ARENA_GRID = { w: 19, h: 13 };
+const ARENA_ROOM = { x: 2, y: 2, w: 15, h: 9 };
+const ARENA_ENTRY = { x: 9, y: 12 };
+const ARENA_COVER: ReadonlyArray<readonly [number, number]> = [
+  [3, 2], [4, 2], [3, 6], [4, 6], [10, 2], [11, 2], [10, 6], [11, 6],
+];
+const ARENA_HAZARDS: ReadonlyArray<readonly [number, number]> = [[1, 4], [13, 4]];
+
+export function generateArena(): DungeonFloor {
+  const board: TileKind[][] = Array.from(
+    { length: ARENA_GRID.h },
+    () => new Array<TileKind>(ARENA_GRID.w).fill('wall'),
+  );
+  const room: Room = {
+    id: 'r1',
+    x: ARENA_ROOM.x,
+    y: ARENA_ROOM.y,
+    w: ARENA_ROOM.w,
+    h: ARENA_ROOM.h,
+    center: { x: ARENA_ROOM.x + (ARENA_ROOM.w >> 1), y: ARENA_ROOM.y + (ARENA_ROOM.h >> 1) },
+    type: 'combat',
+    boss: true,
+  };
+  carveRoom(board, room);
+  for (const [dx, dy] of ARENA_COVER) board[room.y + dy]![room.x + dx] = 'wall';
+  for (const [dx, dy] of ARENA_HAZARDS) board[room.y + dy]![room.x + dx] = 'hazard';
+  board[ARENA_ENTRY.y - 1]![ARENA_ENTRY.x] = 'floor';
+  board[ARENA_ENTRY.y]![ARENA_ENTRY.x] = 'floor';
+  return {
+    board,
+    rooms: [room],
+    startRoomId: room.id,
+    gridW: ARENA_GRID.w,
+    gridH: ARENA_GRID.h,
+    entry: { ...ARENA_ENTRY },
+    terrain: deriveFloorTerrain(board),
+  };
+}
+
+export function arenaBossSpawn(floor: DungeonFloor): GridPos {
+  const room = floor.rooms.find((r) => r.boss === true);
+  if (!room) throw new Error('arena without a boss room');
+  return { x: room.center.x, y: room.y };
+}
+
+const TAU_ARENA_GRID = { w: 19, h: 13 };
+const TAU_ARENA_ROOM = { x: 2, y: 2, w: 15, h: 9 };
+const TAU_ARENA_ENTRY = { x: 9, y: 12 };
+const TAU_DROP_PODS: ReadonlyArray<readonly [number, number]> = [
+  [2, 3], [3, 3], [4, 3], [3, 2], [3, 4],
+  [10, 3], [11, 3], [12, 3], [11, 2], [11, 4],
+];
+const TAU_VENTS: ReadonlyArray<readonly [number, number]> = [[1, 0], [13, 0], [1, 8], [13, 8]];
+const TAU_DROP_BEACON: readonly [number, number] = [6, 2];
+const LANDING_PLATE_DENSITY = 6;
+
+export function generateTauArena(): DungeonFloor {
+  const board: TileKind[][] = Array.from(
+    { length: TAU_ARENA_GRID.h },
+    () => new Array<TileKind>(TAU_ARENA_GRID.w).fill('wall'),
+  );
+  const room: Room = {
+    id: 'r1',
+    x: TAU_ARENA_ROOM.x,
+    y: TAU_ARENA_ROOM.y,
+    w: TAU_ARENA_ROOM.w,
+    h: TAU_ARENA_ROOM.h,
+    center: {
+      x: TAU_ARENA_ROOM.x + (TAU_ARENA_ROOM.w >> 1),
+      y: TAU_ARENA_ROOM.y + (TAU_ARENA_ROOM.h >> 1),
+    },
+    type: 'combat',
+    commander: true,
+  };
+  carveRoom(board, room);
+  for (const [dx, dy] of TAU_DROP_PODS) board[room.y + dy]![room.x + dx] = 'wall';
+  for (const [dx, dy] of TAU_VENTS) board[room.y + dy]![room.x + dx] = 'hazard';
+  board[room.y + TAU_DROP_BEACON[1]]![room.x + TAU_DROP_BEACON[0]] = 'console';
+  board[TAU_ARENA_ENTRY.y - 1]![TAU_ARENA_ENTRY.x] = 'floor';
+  board[TAU_ARENA_ENTRY.y]![TAU_ARENA_ENTRY.x] = 'floor';
+  return {
+    board,
+    rooms: [room],
+    startRoomId: room.id,
+    gridW: TAU_ARENA_GRID.w,
+    gridH: TAU_ARENA_GRID.h,
+    entry: { ...TAU_ARENA_ENTRY },
+    terrain: deriveFloorTerrain(board),
+  };
+}
+
+export function tauArenaBossSpawn(floor: DungeonFloor): GridPos {
+  const room = floor.rooms.find((r) => r.commander === true);
+  if (!room) throw new Error('arena without a commander room');
+  return {...room.center };
+  }
+
+export function tauArenaEscortSpawn(floor: DungeonFloor): GridPos {
+  const spawn = tauArenaBossSpawn(floor);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const tile = { x: spawn.x + dx, y: spawn.y + dy };
+      if (floor.board[tile.y]?.[tile.x] === 'floor') return tile;
+    }
+  }
+  throw new Error('commander spawn without a free adjacent tile');
+}
+
+const CONGREGATION_ARENA_GRID = { w: 31, h: 19 };
+const CONGREGATION_ARENA_ROOM = { x: 3, y: 2, w: 25, h: 13 };
+const CONGREGATION_ARENA_ENTRY = { x: 15, y: 18 };
+const CONGREGATION_COVER: ReadonlyArray<readonly [number, number]> = [
+  [1, 1], [2, 1], [22, 1], [23, 1],
+  [1, 11], [2, 11], [22, 11], [23, 11],
+];
+const CONGREGATION_HAZARDS: ReadonlyArray<readonly [number, number]> = [[0, 6], [24, 6]];
+const CONGREGATION_SANCTUM_CENTERS: ReadonlyArray<readonly [number, number]> = [
+  [4, 8], [20, 8], [12, 2],
+];
+const SANCTUM_PATCH: ReadonlyArray<readonly [number, number]> = [
+  [0, 0], [1, 0], [-1, 0], [0, 1], [0, -1],
+];
+
+export function generateCongregationArena(): DungeonFloor {
+  const board: TileKind[][] = Array.from(
+    { length: CONGREGATION_ARENA_GRID.h },
+    () => new Array<TileKind>(CONGREGATION_ARENA_GRID.w).fill('wall'),
+  );
+  const room: Room = {
+    id: 'r1',
+    x: CONGREGATION_ARENA_ROOM.x,
+    y: CONGREGATION_ARENA_ROOM.y,
+    w: CONGREGATION_ARENA_ROOM.w,
+    h: CONGREGATION_ARENA_ROOM.h,
+    center: {
+      x: CONGREGATION_ARENA_ROOM.x + (CONGREGATION_ARENA_ROOM.w >> 1),
+      y: CONGREGATION_ARENA_ROOM.y + (CONGREGATION_ARENA_ROOM.h >> 1),
+    },
+    type: 'combat',
+    congregation: true,
+  };
+  carveRoom(board, room);
+  for (const [dx, dy] of CONGREGATION_COVER) board[room.y + dy]![room.x + dx] = 'wall';
+  for (const [dx, dy] of CONGREGATION_HAZARDS) board[room.y + dy]![room.x + dx] = 'hazard';
+  board[CONGREGATION_ARENA_ENTRY.y - 3]![CONGREGATION_ARENA_ENTRY.x] = 'floor';
+  board[CONGREGATION_ARENA_ENTRY.y - 2]![CONGREGATION_ARENA_ENTRY.x] = 'floor';
+  board[CONGREGATION_ARENA_ENTRY.y - 1]![CONGREGATION_ARENA_ENTRY.x] = 'floor';
+  board[CONGREGATION_ARENA_ENTRY.y]![CONGREGATION_ARENA_ENTRY.x] = 'floor';
+  return {
+    board,
+    rooms: [room],
+    startRoomId: room.id,
+    gridW: CONGREGATION_ARENA_GRID.w,
+    gridH: CONGREGATION_ARENA_GRID.h,
+    entry: { ...CONGREGATION_ARENA_ENTRY },
+    terrain: deriveFloorTerrain(board),
+  };
+}
+
+export function congregationBossSpawn(floor: DungeonFloor): GridPos {
+  const room = floor.rooms.find((r) => r.congregation === true);
+  if (!room) throw new Error('arena without a congregation room');
+  return { ...room.center };
+}
+
+export function congregationSatelliteSpawns(floor: DungeonFloor): [GridPos, GridPos] {
+  const spawn = congregationBossSpawn(floor);
+  const room = floor.rooms.find((r) => r.congregation === true)!;
+  const flanks: [GridPos, GridPos] = [
+    { x: spawn.x - 6, y: spawn.y },
+    { x: spawn.x + 6, y: spawn.y },
+  ];
+  for (const tile of flanks) {
+    if (!inRoom(room, tile) || floor.board[tile.y]?.[tile.x] !== 'floor') {
+      throw new Error('congregation spawn without a free satellite flank');
+    }
+  }
+  return flanks;
+}
+
+export function congregationSanctumTiles(floor: DungeonFloor): string[] {
+  const room = floor.rooms.find((r) => r.congregation === true);
+  if (!room) return [];
+  return CONGREGATION_SANCTUM_CENTERS.flatMap((center) =>
+    SANCTUM_PATCH.map(([dx, dy]) => {
+      const p = { x: room.x + center[0] + dx, y: room.y + center[1] + dy };
+      if (floor.board[p.y]?.[p.x] !== 'floor') {
+        throw new Error('congregation sanctum patch off the arena floor');
+      }
+      return tileKey(p.x, p.y);
+    }),
+  );
+}
+
+export function computeDoors(floor: DungeonFloor): Door[] {
+  const doors: Door[] = [];
+  for (const room of floor.rooms) {
+    if (room.type !== 'combat') continue;
+    const tiles: GridPos[] = [];
+    for (let x = room.x; x < room.x + room.w; x++) {
+      for (const y of [room.y - 1, room.y + room.h]) tiles.push({ x, y });
+    }
+    for (let y = room.y; y < room.y + room.h; y++) {
+      for (const x of [room.x - 1, room.x + room.w]) tiles.push({ x, y });
+    }
+    const open = tiles.filter(
+      (p) =>
+        floor.board[p.y]?.[p.x] !== undefined
+        && floor.board[p.y]![p.x] !== 'wall'
+        && roomAt(floor, p) === null,
+    );
+    if (open.length > 0) doors.push({ roomId: room.id, tiles: open });
+  }
+  return doors;
+}
+
+export function sealedBoard(floor: DungeonFloor, doors: Door[]): TileKind[][] {
+  const board = floor.board.map((row) => [...row]);
+  for (const door of doors) {
+    for (const tile of door.tiles) board[tile.y]![tile.x] = 'gate';
+  }
+  return board;
+}
+
+export function chamberGateTiles(floor: DungeonFloor, roomId: string | null, doorsOpen: boolean): Set<string> {
+  const tiles = new Set<string>();
+  if (doorsOpen || roomId === null) return tiles;
+  const door = computeDoors(floor).find((d) => d.roomId === roomId);
+  for (const tile of door?.tiles ?? []) tiles.add(tileKey(tile.x, tile.y));
+  return tiles;
+}
+
+export function combatThresholdRoom(floor: DungeonFloor, pos: GridPos): Room | null {
+  const room = roomAt(floor, pos);
+  return room !== null && room.type === 'combat' && room.cleared !== true ? room : null;
+}
