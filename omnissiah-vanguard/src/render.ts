@@ -1023,3 +1023,164 @@ function drawCharges(
   ctx.lineWidth = 1;
 }
 
+function drawIntent(Ctx: CanvasRenderingContext2D, intent: IntentView, camera: Camera): void {
+  const level = intent.strong ? 1 : 0.58;
+  if (intent.path.length > 0) {
+    ctx.globalAlpha = 0.4 * level;
+    ctx.strokeStyle = BRASS;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const start = toScreen(intent.path[0]!);
+    ctx.moveTo(start.x + camera.x, start.y + camera.y);
+    for (const g of intent.path.slice(1)) {
+      const s = toScreen(g);
+      ctx.lineTo(s.x + camera.x, s.y + camera.y);
+    }
+    ctx.stroke();
+  }
+  if (intent.destination) {
+    const s = toScreen(intent.destination);
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+    ctx.globalAlpha = 0.2 * level;
+    ctx.fillStyle = BRASS;
+    ctx.fill();
+    ctx.globalAlpha = 0.9 * level;
+    ctx.strokeStyle = BRASS;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  if (intent.target) {
+    const s = toScreen(intent.target);
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+    ctx.globalAlpha = 0.9 * level;
+    ctx.strokeStyle = DEEP_RED;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y, TILE_W * 0.45, TILE_H * 0.45);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
+
+function drawPendingPath(ctx: CanvasRenderingContext2D, path: GridPos[], camera: Camera): void {
+  const last = path.length - 1;
+  for (const [i, g] of path.entries()) {
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y;
+    const destination = i === last;
+    if (destination) {
+      diamondPath(ctx, cx, cy);
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = BONE;
+      ctx.fill();
+    } else {
+      diamondPath(ctx, cx, cy, TILE_W * 0.55, TILE_H * 0.55);
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = BONE;
+      ctx.fill();
+    }
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = destination ? 1 : 0.85;
+    ctx.strokeStyle = BONE;
+    ctx.lineWidth = destination ? 2.5 : 1.5;
+    ctx.stroke();
+    diamondPath(ctx, cx, cy, TILE_W * 0.55, TILE_H * 0.55);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
+
+function drawRejectedTiles(
+  ctx: CanvasRenderingContext2D,
+  tiles: RejectedTile[],
+  camera: Camera,
+): void {
+  for (const tile of tiles) {
+    const s = toScreen(tile.pos);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y;
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = 0.35 * tile.age;
+    ctx.fillStyle = DEEP_RED;
+    ctx.fill();
+    ctx.strokeStyle = DEEP_RED;
+    ctx.lineWidth = 2 * tile.age;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
+
+function drawUnitView(ctx: CanvasRenderingContext2D, unit: UnitView, camera: Camera): void {
+  const px = unit.foot.x + camera.x;
+  const py = unit.foot.y + camera.y;
+  if (unit.typeId === 'techpriest') {
+    drawShadow(ctx, px, py, PRIEST_SCALE);
+    const bob = unit.moving ? 0 : priestIdleBob(unit.phase);
+    if (priest3DReady()) {
+      drawPriest3D(ctx, px, py + bob, unit.facingDeg, unit.phase, unit.moving, unit.cast);
+    } else {
+      drawRig(ctx, px, py + bob, octantToEnemyFacing(unit.facing), unit.phase, unit.moving);
+    }
+    return;
+  }
+  const spriteFacing = octantToEnemyFacing(unit.facing);
+  drawEnemy(ctx, unit.typeId as EnemyTypeId, px, py, unit.phase, {
+    flip: spriteFacing === 3,
+    alpha: unit.alpha,
+    flash: unit.flash,
+    tint: unit.tint,
+    elite: unit.elite,
+    awakened: unit.awakened === true,
+  });
+}
+
+const LABEL_BAR_GAP_PX = 4;
+
+function drawEliteStud(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y - radius);
+  ctx.lineTo(x + radius, y);
+  ctx.lineTo(x, y + radius);
+  ctx.lineTo(x - radius, y);
+  ctx.closePath();
+  ctx.fillStyle = BRASS;
+  ctx.fill();
+  ctx.strokeStyle = NEAR_BLACK;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+export function unitPaintKey(unit: UnitView, priest: UnitView | null): number {
+  if (priest !== null
+    && unit.typeId !== 'techpriest'
+    && unit.grid.x === priest.grid.x
+    && unit.grid.y === priest.grid.y) {
+    return priest.foot.y + 1;
+  }
+  return unit.foot.y;
+}
+
+function drawUnits(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera, boardZoom: number): void {
+  const seen = (pos: GridPos) => scene.fog === null || scene.fog.visible.has(`${pos.x},${pos.y}`);
+  const priest = scene.units.find((unit) => unit.typeId === 'techpriest') ?? null;
+  const entries: Array<{ y: number; paint: () => void }> = [];
+  for (const unit of scene.units) {
+    if (!seen(unit.grid)) continue;
+    entries.push({ y: unitPaintKey(unit, priest), paint: () => drawUnitView(ctx, unit, camera) });
+  }
+  for (const pos of scene.turrets) {
+    if (!seen(pos)) continue;
+    const foot = tileFoot(scene.board, pos, TURRET_FOOT_OFFSET);
+    entries.push({ y: foot.y, paint: () => drawTurret(ctx, foot.x + camera.x, foot.y + camera.y) });
+  }
+  entries.sort((a, b) => a.y - b.y);
+  for (const entry of entries) entry.paint();
+
+  drawUnitLabels(ctx, scene, camera, seen, boardZoom);
+}
+
