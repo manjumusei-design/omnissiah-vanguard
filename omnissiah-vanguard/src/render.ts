@@ -1184,3 +1184,276 @@ function drawUnits(ctx: CanvasRenderingContext2D, scene: Scene, camera: Camera, 
   drawUnitLabels(ctx, scene, camera, seen, boardZoom);
 }
 
+export type TerrainSampleKind = 'vent' | 'reactor-vent' | 'datastack' | 'burn' | 'sanctified' | 'gravwell' | 'shrine' | 'console';
+
+const TERRAIN_STATUS_ART: Record<TerrainSampleKind, StatusTileKind | null> = {
+  vent: null,
+  'reactor-vent': null,
+  datastack: null,
+  burn: 'burn',
+  sanctified: 'sanctified',
+  gravwell: 'gravwell',
+  shrine: 'shrine',
+  console: 'console',
+};
+
+export function drawTerrainSample(
+  ctx: CanvasRenderingContext2D,
+  kind: TerrainSampleKind,
+  size: number,
+): void {
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = NEAR_BLACK;
+  ctx.fillRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2 + TILE_H * 0.4;
+  drawFloorDiamond(ctx, cx, cy, true, 0, 0, 1, floorTexture());
+  const artKind = TERRAIN_STATUS_ART[kind];
+  const art = artKind === null ? null : statusTileTexture(artKind);
+  if (kind === 'vent') {
+    ctx.save();
+    diamondPath(ctx, cx, cy);
+    ctx.clip();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = SIGNAL_GREEN;
+    for (let sy = -TILE_H / 2 + 4; sy < TILE_H / 2; sy += 6) {
+      ctx.fillRect(cx - TILE_W / 2, cy + sy, TILE_W, 2);
+    }
+    ctx.restore();
+    return;
+  }
+  if (kind === 'reactor-vent') {
+    ctx.save();
+    diamondPath(ctx, cx, cy);
+    ctx.clip();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = SIGNAL_GREEN;
+    for (let sy = -TILE_H / 2 + 5; sy < TILE_H / 2; sy += 6) {
+      ctx.fillRect(cx - TILE_W / 2 + 3, cy + sy, TILE_W - 6, 2);
+    }
+    ctx.restore();
+    diamondPath(ctx, cx, cy);
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = SIGNAL_GREEN;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    return;
+  }
+  if (kind === 'burn' || kind === 'sanctified' || kind === 'gravwell') {
+    if (art) {
+      drawDiamondTexture(ctx, art, cx, cy, 0, 0, art.width);
+      return;
+    }
+    ctx.save();
+    diamondPath(ctx, cx, cy);
+    ctx.clip();
+    ctx.globalAlpha = kind === 'sanctified' ? 0.6 : 0.85;
+    ctx.fillStyle = kind === 'sanctified' ? BRASS : SIGNAL_GREEN;
+    ctx.fillRect(cx - TILE_W / 2, cy - TILE_H / 2, TILE_W, TILE_H);
+    ctx.restore();
+    return;
+  }
+  drawStandingProp(ctx, art, cx, cy, 1, () => {
+    if (kind === 'shrine') {
+      drawPixelRect(ctx, cx - 4, cy - 19, 8, 27, NEAR_BLACK);
+      drawPixelRect(ctx, cx - 3, cy - 18, 6, 25, DEEP_RED);
+      drawPixelRect(ctx, cx - 1, cy - 18, 2, 25, DARK_CRIMSON);
+      drawPixelRect(ctx, cx - 3, cy + 4, 6, 2, NEAR_BLACK);
+    } else if (kind === 'datastack') {
+      drawPixelRect(ctx, cx - 7, cy - 21, 14, 17, NEAR_BLACK);
+      drawPixelRect(ctx, cx - 6, cy - 20, 12, 15, GUNMETAL);
+      drawPixelRect(ctx, cx - 4, cy - 18, 8, 6, BRASS);
+      drawPixelRect(ctx, cx - 4, cy - 9, 8, 2, SIGNAL_GREEN);
+      drawPixelRect(ctx, cx - 6, cy + 1, 12, 2, NEAR_BLACK);
+    } else {
+      drawPixelRect(ctx, cx - 9, cy - 15, 18, 11, NEAR_BLACK);
+      drawPixelRect(ctx, cx - 8, cy - 14, 16, 9, GUNMETAL);
+      drawPixelRect(ctx, cx - 5, cy - 12, 8, 4, SIGNAL_GREEN);
+    }
+  });
+}
+
+interface LabelRecord {
+  px: number;
+  barY: number;
+  lines: string[];
+  elite: boolean;
+  hpRatio: number;
+  pips: StatusPipView[];
+  reassembly: number | null;
+}
+
+interface PlacedRect{
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+const LABEL_BASE_FONT_PX = 9;
+
+export function labelFontPx(boardZoom: number): number {
+  return Math.max(LABEL_BASE_FONT_PX, MIN_TEXT_PX / (boardZoom > 0 ? boardZoom : 1));
+}
+
+export function labelMetrics(boardZoom: number) {
+  const fontPx = labelFontPx(boardZoom);
+  const s = fontPx / LABEL_BASE_FONT_PX;
+  return {
+    fontPx,
+    scale: s,
+    font: `${fontPx}px "Courier New", monospace`,
+    barHeight: 4 * s,
+    barWidth: 32 * s,
+    edgeMargin: 2 * s,
+    baselineToPillTop: 9 * s,
+    pillPadX: 3 * s,
+    pillHeight: 11 * s,
+    pillLineHeight: 10 * s,
+    minOverlapGap: 2 * s,
+    pipRowGap: 3 * s,
+    pipRowHeight: 9 * s,
+    pipGap: 6 * s,
+    padlockWidth: 5 * s,
+    padlockGap: 2 * s,
+    chipHeight: 11 * s,
+    chipGap: 3 * s,
+    eliteStudRadius: 3 * s,
+    eliteStudGap: 3 * s,
+    textBaseline: 5 * s,
+    pipBaseline: 7 * s,
+  };
+}
+
+export type LabelMetrics = ReturnType<typeof labelMetrics>;
+
+interface PipSpec {
+  text: string;
+  padlock: boolean;
+  textWidth: number;
+  width: number;
+}
+
+function pipSpecs(ctx: CanvasRenderingContext2D, pips: StatusPipView[], metrics: LabelMetrics): PipSpec[] {
+  return pips.map((pip) => {
+    const text = pip.countdown !== null && pip.id === 'suppressed'
+      ? `${pip.label} ${pip.countdown}`
+      : pip.label;
+    const textWidth = ctx.measureText(text).width;
+    return {
+      text,
+      padlock: pip.id === 'suppressed',
+      textWidth,
+      width: (pip.id === 'suppressed' ? metrics.padlockWidth + metrics.padlockGap : 0) + textWidth,
+    };
+  });
+}
+
+function pipRowWidth(specs: PipSpec[], metrics: LabelMetrics): number {
+  if (specs.length === 0) return 0;
+  return specs.reduce((sum, spec) => sum + spec.width, 0) + metrics.pipGap * (specs.length - 1);
+}
+
+function labelStackRect(record: LabelRecord, textWidth: number, pipWidth: number, chipWidth: number, metrics: LabelMetrics): PlacedRect {
+  const studClearance = record.elite ? metrics.eliteStudGap + metrics.eliteStudRadius * 2 : 0;
+  const extraLines = Math.max(0, record.lines.length - 1);
+  const stackTop = (record.lines.length > 0
+    ? record.barY - metrics.baselineToPillTop - extraLines * metrics.pillLineHeight
+    : record.barY) - studClearance;
+  const pillWidth = record.lines.length > 0 ? textWidth + metrics.pillPadX * 2 : 0;
+  const width = Math.max(pillWidth, pipWidth, chipWidth, metrics.barWidth);
+  return {
+    left: record.px - width / 2,
+    right: record.px + width / 2,
+    top: stackTop - (record.reassembly !== null ? metrics.chipGap + metrics.chipHeight : 0),
+    bottom: record.barY + metrics.barHeight + (record.pips.length > 0 ? metrics.pipRowGap + metrics.pipRowHeight : 0),
+  };
+}
+
+function rectsOverlap(a: PlacedRect, b: PlacedRect): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+export function clampLabelOrigin(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  boundsWidth: number,
+  boundsHeight: number,
+  marginPx: number,
+): { dx: number; dy: number } {
+  const maxLeft = Math.max(marginPx, boundsWidth - marginPx - width);
+  const maxTop = Math.max(marginPx, boundsHeight - marginPx - height);
+  return {
+    dx: Math.min(Math.max(left, marginPx), maxLeft) - left,
+    dy: Math.min(Math.max(top, marginPx), maxTop) - top,
+  };
+}
+
+function drawUnitLabels(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  camera: Camera,
+  seen: (pos: GridPos) => boolean,
+  boardZoom: number,
+): void {
+  const metrics = labelMetrics(boardZoom);
+  ctx.font = metrics.font;
+  ctx.textAlign = 'center';
+  const records: Array<{ record: LabelRecord; textWidth: number; specs: PipSpec[]; chipWidth: number }> = [];
+  for (const unit of scene.units) {
+    if (!unit.showHpBar || !seen(unit.grid)) continue;
+    const typeId = unit.typeId as EnemyTypeId;
+    const type = ENEMY_TYPES[typeId];
+    const px = unit.foot.x + camera.x;
+    const headY = unit.foot.y + camera.y - (31 - enemySpriteTopRow(typeId)) * type.scale;
+    const barY = headY - LABEL_BAR_GAP_PX;
+    const lines = unit.label === null ? [] : unit.label.split('\n');
+    const textWidth = lines.length > 0 ? Math.max(...lines.map((line) => ctx.measureText(line).width)) : 0;
+    const specs = pipSpecs(ctx, unit.pips, metrics);
+    const chipText = unit.reassembly !== null ? `REASSEMBLY ${unit.reassembly}` : null;
+    const chipWidth = chipText !== null ? ctx.measureText(chipText).width + metrics.pillPadX * 2 : 0;
+    records.push({
+      record: { px, barY, lines, elite: unit.elite, hpRatio: unit.hpRatio, pips: unit.pips, reassembly: unit.reassembly },
+      textWidth,
+      specs,
+      chipWidth,
+    });
+  }
+  records.sort((a, b) => a.record.barY - b.record.barY);
+
+  const placed: PlacedRect[] = [];
+  for (const { record, textWidth, specs, chipWidth } of records) {
+    const rect = labelStackRect(record, textWidth, pipRowWidth(specs, metrics), chipWidth, metrics);
+    for (;;) {
+      const hit = placed.find((other) => rectsOverlap(rect, other));
+      if (!hit) break;
+      const overlap = Math.min(rect.bottom, hit.bottom) - Math.max(rect.top, hit.top);
+      const shift = overlap + metrics.minOverlapGap;
+      rect.top -= shift;
+      rect.bottom -= shift;
+    }
+    placed.push(rect);
+    const { dx, dy } = clampLabelOrigin(
+      rect.left,
+      rect.top,
+      rect.right - rect.left,
+      rect.bottom - rect.top,
+      ctx.canvas.width,
+      ctx.canvas.height,
+      metrics.edgeMargin,
+    );
+    drawUnitLabelStack(
+      ctx,
+      { ...record, px: record.px + dx, barY: record.barY + dy },
+      textWidth,
+      specs,
+      chipWidth,
+      rect.top + dy,
+      metrics,
+    );
+  }
+  ctx.textAlign = 'left';
+}
