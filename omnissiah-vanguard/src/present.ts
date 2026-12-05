@@ -680,3 +680,126 @@ export class Presenter {
       this.onCue('enemyStrike');
     }
   }
+
+  private applyHit(seg: Extract<Seg, { kind: 'strike' }>): void {
+    seg.hit = true;
+    const target = seg.targetAnim;
+    const onPlayer = seg.targetId === 'player';
+    const shielded = onPlayer && (seg.absorbed ?? 0) > 0;
+    const mirrored = onPlayer && seg.damage === 0 && !shielded;
+    const label = shielded && seg.damage === 0 ? 'ABSORBED' : mirrored ? 'MIRRORED' : String(seg.damage);
+    if (onPlayer) this.onCue(mirrored || shielded ? 'veilBlock' : 'hitThud');
+    if (onPlayer) {
+      this.addGlow('player', mirrored || shielded ? STEEL_LIGHT : BONE);
+    } else {
+      target.flashTimer = HIT_FLASH_SECONDS;
+    }
+    target.hpRatio = this.finalHp.get(seg.targetId) ?? 0;
+    this.addFloater(
+      { x: seg.init!.targetFoot.x, y: seg.init!.targetFoot.y - FLOAT_LIFT },
+      label,
+      onPlayer,
+      mirrored,
+    );
+    if (seg.killed && !onPlayer) {
+      target.fading = true;
+      this.cueDeath(seg.targetId, target.typeId);
+    }
+  }
+
+  private applyDamage(seg: Extract<Seg, { kind: 'damage' }>, board: TileKind[][]): void {
+    const anim = seg.anim;
+    const onPlayer = seg.unitId === 'player';
+    const shielded = onPlayer && (seg.absorbed ?? 0) > 0;
+    const mirrored = onPlayer && seg.amount === 0 && !shielded;
+    const label = shielded && seg.amount === 0 ? 'ABSORBED' : mirrored ? 'MIRRORED' : String(seg.amount);
+    if (onPlayer) this.onCue(mirrored || shielded ? 'veilBlock' : 'hitThud');
+    if (onPlayer) {
+      this.addGlow('player', mirrored || shielded ? STEEL_LIGHT : BONE);
+    } else {
+      anim.flashTimer = HIT_FLASH_SECONDS;
+    }
+    anim.hpRatio = this.finalHp.get(seg.unitId) ?? anim.hpRatio;
+    const foot = footOf(board, anim);
+    this.addFloater(
+      { x: foot.x, y: foot.y - FLOAT_LIFT },
+      label,
+      onPlayer,
+      mirrored,
+    );
+    if (seg.killed && !onPlayer) {
+      anim.fading = true;
+      this.cueDeath(seg.unitId, anim.typeId);
+    }
+  }
+
+  private cueDeath(unitId: string, typeId: UnitTypeId): void {
+    if (typeId === 'scarab' || typeId === 'scarab-half') return;
+    if (this.deathCued.has(unitId)) return;
+    this.deathCued.add(unitId);
+    this.onCue('enemyDeath');
+  }
+
+  private advanceSegs(dt: number, board: TileKind[][]): void {
+    const seg = this.segs[0]!;
+    if (seg.kind === 'walk') {
+      if (!seg.anim.walk) this.segs.shift();
+      else {
+        if (seg.anim.walk.board === null) seg.anim.walk.board = board;
+        this.advanceWalk(seg.anim, dt);
+      }
+    } else if (seg.kind === 'strike') {
+      if (!seg.init) this.initStrike(seg, board);
+      seg.timer += dt;
+      if (!seg.shot) {
+        const t = Math.min(1, seg.timer / STRIKE_SECONDS);
+        const swing = Math.sin(Math.PI * t);
+        seg.anim.lunge = { x: seg.init!.dir.x * swing, y: seg.init!.dir.y * swing };
+        if (!seg.hit && t >= 0.5) this.applyHit(seg);
+      } else if (!seg.hit && seg.timer >= PROJECTILE_SECONDS) {
+        this.applyHit(seg);
+      }
+      const base = seg.shot ? PROJECTILE_SECONDS + 0.1 : STRIKE_SECONDS;
+      if (seg.timer >= base + (seg.killed ? FADE_SECONDS : 0)) {
+        seg.anim.lunge = { x: 0, y: 0 };
+        this.segs.shift();
+      }
+    } else if (seg.kind === 'damage') {
+      seg.timer += dt;
+      if (!seg.hit) {
+        seg.hit = true;
+        this.applyDamage(seg, board);
+      }
+      const hold = seg.killed && seg.unitId !== 'player' ? FADE_SECONDS : DAMAGE_HOLD_SECONDS;
+      if (seg.timer >= hold) this.segs.shift();
+    } else if (seg.kind === 'repair') {
+      seg.timer += dt;
+      if (!seg.applied) {
+        seg.applied = true;
+        seg.anim.hpRatio = this.finalHp.get(seg.unitId) ?? seg.anim.hpRatio;
+        const foot = footOf(board, seg.anim);
+        this.addFloater({ x: foot.x, y: foot.y - FLOAT_LIFT }, `+${seg.amount}`, false, false, SIGNAL_GREEN);
+      }
+      if (seg.timer >= DAMAGE_HOLD_SECONDS) this.segs.shift();
+    } else if (seg.kind === 'spawn') {
+      seg.timer += dt;
+      if (!seg.puff) {
+        seg.puff = true;
+        this.onCue(seg.reassemble ? 'resurrect' : 'scarabChitter');
+        const anim = this.anims.get(seg.unitId);
+        if (anim) anim.birth = true;
+        const grid = anim ? anim.grid : null;
+        if (grid) this.glows.push({ grid: { ...grid }, color: SIGNAL_GREEN, age: 0 });
+      }
+      if (seg.timer >= seg.seconds) this.segs.shift();
+    } else {
+      seg.timer += dt;
+      if (seg.timer >= seg.duration) this.segs.shift();
+    }
+    if (this.segs.length === 0 && this.onDone) {
+      const done = this.onDone;
+      this.onDone = null;
+      done();
+    }
+  }
+}
