@@ -1023,7 +1023,7 @@ function drawCharges(
   ctx.lineWidth = 1;
 }
 
-function drawIntent(Ctx: CanvasRenderingContext2D, intent: IntentView, camera: Camera): void {
+function drawIntent(ctx: CanvasRenderingContext2D, intent: IntentView, camera: Camera): void {
   const level = intent.strong ? 1 : 0.58;
   if (intent.path.length > 0) {
     ctx.globalAlpha = 0.4 * level;
@@ -1457,3 +1457,301 @@ function drawUnitLabels(
   }
   ctx.textAlign = 'left';
 }
+
+function drawPadlock(ctx: CanvasRenderingContext2D, x: number, y: number, metrics : LabelMetrics): void {
+  const shackleTop = 2.5 * metrics.scale;
+  ctx.strokeStyle = BRASS;
+  ctx.beginPath();
+  ctx.arc(x + metrics.padlockWidth / 2, y + shackleTop, 2 * metrics.scale, Math.PI, 0);
+  ctx.stroke();
+  drawPixelRect(ctx, x, y + shackleTop, metrics.padlockWidth, 4 * metrics.scale, BRASS);
+}
+
+function drawUnitLabelStack(
+  ctx: CanvasRenderingContext2D,
+  record: LabelRecord,
+  textWidth: number,
+  specs: PipSpec[],
+  chipWidth: number,
+  stackTop: number,
+  metrics: LabelMetrics,
+): void {
+  const studClearance = record.elite ? metrics.eliteStudGap + metrics.eliteStudRadius * 2 : 0;
+  if (record.reassembly !== null) {
+    const chipTop = stackTop - metrics.chipGap - metrics.chipHeight;
+    ctx.globalAlpha = 0.78;
+    drawPixelRect(ctx, record.px - chipWidth / 2, chipTop, chipWidth, metrics.chipHeight, NEAR_BLACK);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = BRASS;
+    ctx.fillText(`REASSEMBLY ${record.reassembly}`, record.px, chipTop + metrics.textBaseline);
+  }
+  if (record.elite) {
+    drawEliteStud(ctx, record.px, stackTop + metrics.eliteStudRadius, metrics.eliteStudRadius);
+  }
+  if (record.lines.length > 0) {
+    const extraLines = record.lines.length - 1;
+    const pillTop = stackTop + studClearance;
+    ctx.globalAlpha = 0.72;
+    drawPixelRect(
+      ctx,
+      record.px - textWidth / 2 - metrics.pillPadX,
+      pillTop,
+      textWidth + metrics.pillPadX * 2,
+      metrics.pillHeight + extraLines * metrics.pillLineHeight,
+      NEAR_BLACK,
+    );
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = BONE;
+    record.lines.forEach((line, i) => ctx.fillText(line, record.px, pillTop + metrics.textBaseline + i * metrics.pillLineHeight));
+  }
+  drawPixelRect(ctx, record.px - metrics.barWidth / 2, record.barY, metrics.barWidth, metrics.barHeight, NEAR_BLACK);
+  const fill = Math.round(30 * metrics.scale * Math.max(0, Math.min(1, record.hpRatio)));
+  if (fill > 0) drawPixelRect(ctx, record.px - 15 * metrics.scale, record.barY + metrics.scale, fill, 2 * metrics.scale, DEEP_RED);
+  if (specs.length > 0) {
+    const rowTop = record.barY + metrics.barHeight + metrics.pipRowGap;
+    let x = record.px - pipRowWidth(specs, metrics) / 2;
+    ctx.fillStyle = BONE;
+    for (const spec of specs) {
+      if (spec.padlock) {
+        drawPadlock(ctx, x, rowTop, metrics);
+        x += metrics.padlockWidth + metrics.padlockGap;
+      }
+      ctx.fillText(spec.text, x + spec.textWidth / 2, rowTop + metrics.pipBaseline);
+      x += spec.width + metrics.pipGap;
+    }
+  }
+}
+
+function drawGlow(ctx: CanvasRenderingContext2D, glow: GlowView, camera: Camera): void {
+  const s = toScreen(glow.grid);
+  diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+  ctx.globalAlpha = (1 - glow.age) * 0.55;
+  ctx.fillStyle = glow.color;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function drawRing(ctx: CanvasRenderingContext2D, ring: { grid: GridPos; age: number }, camera: Camera): void {
+  ctx.globalAlpha = (1 - ring.age) * 0.7;
+  ctx.strokeStyle = BONE;
+  ctx.lineWidth = 2;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const s = toScreen({ x: ring.grid.x + dx, y: ring.grid.y + dy });
+      diamondPath(ctx, s.x + camera.x, s.y + camera.y);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+}
+
+function drawProjectile(ctx: CanvasRenderingContext2D, p: ProjectileView, camera: Camera): void {
+  const t = Math.min(1, p.t);
+  const tailT = Math.max(0, t - 0.3);
+  const head = { x: p.from.x + (p.to.x - p.from.x) * t + camera.x, y: p.from.y + (p.to.y - p.from.y) * t + camera.y };
+  const tail = { x: p.from.x + (p.to.x - p.from.x) * tailT + camera.x, y: p.from.y + (p.to.y - p.from.y) * tailT + camera.y };
+  ctx.strokeStyle = BONE;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(tail.x, tail.y);
+  ctx.lineTo(head.x, head.y);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.fillStyle = BONE;
+  ctx.fillRect(head.x - 1, head.y - 1, 3, 3);
+}
+
+function drawFloater(ctx: CanvasRenderingContext2D, f: FloaterView, camera: Camera): void {
+  ctx.globalAlpha = 1 - f.age;
+  ctx.font = 'bold 13px "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.lineJoin = 'round';
+  const x = f.pos.x + camera.x;
+  const y = f.pos.y + camera.y - f.age * 18;
+  ctx.strokeStyle = f.outline;
+  ctx.lineWidth = 3;
+  ctx.strokeText(f.text, x, y);
+  ctx.fillStyle = f.color;
+  ctx.fillText(f.text, x, y);
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+  ctx.lineWidth = 1;
+}
+
+export function drawScreenBackdrop(
+  ctx: CanvasRenderingContext2D,
+  background: HTMLCanvasElement,
+): void {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(background, 0, 0);
+  const backdrop = voidBackdropTexture();
+  if (backdrop) {
+    const w = ctx.canvas.clientWidth;
+    const h = ctx.canvas.clientHeight;
+    const reliefW = w * 1.2;
+    const reliefH = h * 1.2;
+    ctx.globalAlpha = VOID_BACKDROP_ALPHA;
+    ctx.drawImage(backdrop, (w - reliefW) / 2, (h - reliefH) / 2, reliefW, reliefH);
+    ctx.globalAlpha = 1;
+    const vignette = ctx.createRadialGradient(
+      w / 2, h / 2, Math.min(w, h) * 0.3,
+      w / 2, h / 2, Math.hypot(w, h) * 0.5,
+    );
+    vignette.addColorStop(0, 'rgba(13, 11, 14, 0)');
+    vignette.addColorStop(0.7, 'rgba(13, 11, 14, 0.45)');
+    vignette.addColorStop(1, 'rgba(13, 11, 14, 0.82)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+  }
+}
+
+export function drawScene(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  camera: Camera,
+  boardZoom = 1,
+): void {
+  ctx.imageSmoothingEnabled = !Number.isInteger(boardZoom);
+  ctx.imageSmoothingQuality = 'high';
+
+  if (tileLayerStale(scene)) redrawTileLayer(scene);
+  ctx.drawImage(tileLayer!.canvas, tileLayer!.originX + camera.x, tileLayer!.originY + camera.y);
+
+  for (const tint of scene.tints) {
+    const g = parseKey(tint.key);
+    if (fogLevel(scene.fog, g.x, g.y) !== 'lit') continue;
+    const s = toScreen(g);
+    diamondPath(ctx, s.x + camera.x, s.y + camera.y - tileRaise(scene.board, g.x, g.y));
+    if (tint.kind === 'shrine') {
+      ctx.globalAlpha = 0.07;
+      ctx.fillStyle = BRASS;
+      ctx.fill();
+    } else if (tint.kind === 'shrine-spent') {
+      ctx.globalAlpha = 0.03;
+      ctx.fillStyle = BRASS;
+      ctx.fill();
+      ctx.globalAlpha = 0.3;
+      ctx.strokeStyle = RUST;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else if (tint.kind === 'console') {
+      ctx.globalAlpha = consoleOutlineAlpha(scene.now);
+      ctx.strokeStyle = SIGNAL_GREEN;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    } else {
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = SIGNAL_GREEN;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  for (const grate of scene.grates) {
+    drawGrate(ctx, parseKey(grate.key), camera, grate.age);
+  }
+
+
+  const seen = (key: string) => scene.fog === null || scene.fog.visible.has(key);
+
+  for (const key of scene.gateTiles) {
+    if (!seen(key)) continue;
+    drawGateTile(ctx, parseKey(key), scene.board, camera, scene.now, scene.fog);
+  }
+
+  const sanctifiedArt = statusTileTexture('sanctified');
+  for (const key of scene.sanctified) {
+    if (!seen(key)) continue;
+    const g = parseKey(key);
+    let alpha = 0.3;
+    if (scene.fog) alpha *= revealAlpha(scene.now, scene.fog.revealed.get(key));
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const cy = s.y + camera.y - tileRaise(scene.board, g.x, g.y);
+    if (sanctifiedArt) {
+      ctx.globalAlpha = Math.min(1, alpha * 2.4);
+      drawDiamondTexture(ctx, sanctifiedArt, cx, cy, 0, 0, sanctifiedArt.width);
+      ctx.globalAlpha = 1;
+      diamondPath(ctx, cx, cy);
+      ctx.globalAlpha = Math.min(1, alpha * 2.4);
+      ctx.strokeStyle = BRASS;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      diamondPath(ctx, cx, cy);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = BRASS;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+
+  const burnArt = statusTileTexture('burn');
+  for (const key of scene.timedHazards) {
+    if (!seen(key)) continue;
+    const g = parseKey(key);
+    if (!tileDrawn(scene.board, scene.fog, scene.now, g.x, g.y)) continue;
+    let stripeAlpha = 0.85;
+    if (scene.fog) stripeAlpha *= revealAlpha(scene.now, scene.fog.revealed.get(key));
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const topCy = s.y + camera.y - tileRaise(scene.board, g.x, g.y);
+    if (burnArt) {
+      const pulse = 0.75 + 0.25 * Math.sin(scene.now / 300);
+      diamondPath(ctx, cx, topCy);
+      ctx.globalAlpha = stripeAlpha * 0.22;
+      ctx.fillStyle = SIGNAL_GREEN;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      drawDiamondTexture(ctx, burnArt, cx, topCy, 0, 0, burnArt.width);
+      diamondPath(ctx, cx, topCy);
+      ctx.globalAlpha = stripeAlpha * pulse;
+      ctx.strokeStyle = SIGNAL_GREEN;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.save();
+      diamondPath(ctx, cx, topCy);
+      ctx.clip();
+      ctx.globalAlpha = stripeAlpha;
+      ctx.fillStyle = SIGNAL_GREEN;
+      for (let sy = -TILE_H / 2 + 4; sy < TILE_H / 2; sy += 6) {
+        ctx.fillRect(cx - TILE_W / 2, topCy + sy, TILE_W, 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  for (const key of scene.armedVents) {
+    if (!seen(key)) continue;
+    const g = parseKey(key);
+    if (!tileDrawn(scene.board, scene.fog, scene.now, g.x, g.y)) continue;
+    let alpha = 0.85;
+    if (scene.fog) alpha *= revealAlpha(scene.now, scene.fog.revealed.get(key));
+    const s = toScreen(g);
+    const cx = s.x + camera.x;
+    const topCy = s.y + camera.y - tileRaise(scene.board, g.x, g.y);
+    const pulse = 0.75 + 0.25 * Math.sin(scene.now / 300);
+    ctx.save();
+    diamondPath(ctx, cx, topCy);
+    ctx.clip();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = SIGNAL_GREEN;
+    for (let sy = -TILE_H / 2 + 4; sy < TILE_H / 2; sy += 6) {
+      ctx.fillRect(cx - TILE_W / 2, topCy + sy, TILE_W, 2);
+    }
+    ctx.restore();
+    diamondPath(ctx, cx, topCy);
+    ctx.globalAlpha = alpha * pulse;
+    ctx.strokeStyle = SIGNAL_GREEN;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
