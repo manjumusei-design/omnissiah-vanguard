@@ -502,3 +502,181 @@ export class Presenter {
     const to = footOf(board, boss);
     this.segs = [{ kind: 'pan', delta: { x: from.x - to.x, y: from.y - to.y }, timer: 0, duration: PAN_SECONDS }];
   }
+
+  cameraPan(): ScreenPos {
+    for (const seg of this.segs) {
+      if (seg.kind !== 'pan') continue;
+      const ease = Math.sin(Math.PI * Math.min(1, seg.timer / seg.duration));
+      return { x: seg.delta.x * ease, y: seg.delta.y * ease };
+    }
+    return { x: 0, y: 0};
+  }
+
+  playerFoot(board: TileKind[][]): ScreenPos | null {
+    const anim = this.anims.get('player');
+    return anim ? footOf(board, anim) : null;
+  }
+
+  skipPan(): void {
+    const seg = this.segs.find((s): s is Extract<Seg, { kind: 'pan' }> => s.kind === 'pan');
+    if (seg) seg.timer = seg.duration;
+  }
+
+  private ensureReassemblyAnim(fighter: Fighter): void {
+    if (this.anims.has(fighter.id)) return;
+    this.anims.set(fighter.id, {
+      typeId: fighter.typeId,
+      grid: { ...fighter.pos },
+      facing: fighter.facing,
+      facingDeg: facingOctantToDeg(fighter.facing),
+      hpRatio: 0,
+      elite: fighter.elite === true,
+      awakened: fighter.awakened === true,
+      phase: 0,
+      moving: false,
+      flashTimer: 0,
+      castTimer: 0,
+      alpha: 0,
+      fading: false,
+      birth: false,
+      lunge: { x: 0, y: 0 },
+      walk: null,
+    });
+  }
+
+  effects(): EffectsView {
+    return { floaters: this.floaters, projectile: this.projectile, ring: this.ring, glows: this.glows };
+  }
+
+  playerGrid(): GridPos | null {
+    return this.anims.get('player')?.grid ?? null;
+  }
+
+  notifyPriestCast(): void {
+    const anim = this.anims.get('player');
+    if (!anim) return;
+    anim.castTimer = CAST_SECONDS;
+  }
+
+  setRestFacing(facing: Facing | null): void {
+    if (this.restFacing === facing) return;
+    this.restFacing = facing;
+    this.restTimer = 0;
+    this.restPivot = null;
+  }
+
+  snapFacing(facing: Facing): void {
+    const anim = this.anims.get('player');
+    if (!anim) return;
+    this.setFacing(anim, facing);
+  }
+
+  private setFacing(anim: Anim, facing: Facing): void {
+    anim.facing = facing;
+    anim.facingDeg = facingOctantToDeg(facing);
+  }
+
+  private addGlow(unitId: string, color: string): void {
+    const anim = this.anims.get(unitId);
+    if (!anim) return;
+    this.glows.push({ grid: { ...anim.grid }, color, age: 0 });
+  }
+
+  private addFloater(pos: ScreenPos, text: string, onPlayer: boolean, mirrored = false, color: string | null = null): void {
+    this.floaters.push({
+      pos: nextFloaterPos(pos, this.floaters),
+      text,
+      color: color ?? (mirrored ? STEEL_LIGHT : onPlayer ? DEEP_RED : BONE),
+      outline: onPlayer ? BONE : NEAR_BLACK,
+      age: 0,
+    });
+  }
+
+  private syncTurrets(state: CombatState): void {
+    const live = new Set(state.turrets.map((t) => t.id));
+    for (const turret of state.turrets) {
+      const existing = this.anims.get(turret.id);
+      if (existing) {
+        existing.grid = { ...turret.pos };
+        continue;
+      }
+      this.anims.set(turret.id, {
+        typeId: 'turret',
+        grid: { ...turret.pos },
+        facing: 0,
+        facingDeg: facingOctantToDeg(0),
+        hpRatio: 1,
+        elite: false,
+        awakened: false,
+        phase: 0,
+        moving: false,
+        flashTimer: 0,
+        castTimer: 0,
+        alpha: 1,
+        fading: false,
+        birth: false,
+        lunge: { x: 0, y: 0 },
+        walk: null,
+      });
+    }
+    for (const id of [...this.anims.keys()]) {
+      if (id.startsWith('turret-') && !live.has(id)) this.anims.delete(id);
+    }
+  }
+
+  private faceToward(anim: Anim, to: GridPos): void {
+    anim.facingDeg = octantDeg(to.x - anim.grid.x, to.y - anim.grid.y, anim.facingDeg);
+  }
+
+  private advanceWalk(anim: Anim, dt: number): void {
+    const walk = anim.walk;
+    if (!walk) return;
+    walk.timer += dt;
+    while (walk.timer >= walk.stepTime && walk.index < walk.path.length) {
+      walk.timer -= walk.stepTime;
+      const to = walk.path[walk.index]!;
+      this.setFacing(anim, facingFromDelta(to.x - anim.grid.x, to.y - anim.grid.y));
+      anim.grid = to;
+      walk.index += 1;
+      walk.steps += 1;
+      if (walk.steps % 2 === 1) this.onCue('servoClick');
+      if (walk.index < walk.path.length) this.faceToward(anim, walk.path[walk.index]!);
+    }
+    if (walk.onCross !== null && walk.index >= walk.crossIndex) {
+      const onCross = walk.onCross;
+      walk.onCross = null;
+      onCross();
+    }
+    if (walk.index >= walk.path.length) {
+      anim.moving = false;
+      anim.walk = null;
+      anim.phase = 0;
+    } else {
+      anim.phase = walk.timer / walk.stepTime;
+    }
+  }
+
+  private initStrike(seg: Extract<Seg, { kind: 'strike' }>, board: TileKind[][]): void {
+    const attackerFoot = footOf(board, seg.anim);
+    const targetFoot = footOf(board, seg.targetAnim);
+    const dx = targetFoot.x - attackerFoot.x;
+    const dy = targetFoot.y - attackerFoot.y;
+    const len = Math.hypot(dx, dy) || 1;
+    seg.init = { dir: { x: (dx / len) * LUNGE_PX, y: (dy / len) * LUNGE_PX }, targetFoot };
+    this.setFacing(seg.anim, facingFromDelta(
+      seg.targetAnim.grid.x - seg.anim.grid.x,
+      seg.targetAnim.grid.y - seg.anim.grid.y,
+    ));
+    if (seg.shot) {
+      this.projectile = {
+        from: { x: attackerFoot.x, y: attackerFoot.y - MUZZLE_LIFT },
+        to: { x: targetFoot.x, y: targetFoot.y - IMPACT_LIFT },
+        t: 0,
+      };
+      this.onCue('lasZap');
+    } else if (seg.anim.typeId === 'immortal') {
+      this.onCue('gaussShot');
+    } else if (seg.anim.typeId !== 'techpriest') {
+      this.onCue('enemyStrike');
+    }
+  }
