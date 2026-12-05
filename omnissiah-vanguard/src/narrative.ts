@@ -1,7 +1,7 @@
 
 export const CHARTER_TITLE = 'EXPEDITION CHARTER 88-ALPHA';
 
-export const CHARTER_BODY = 
+export const CHARTER_BODY =
   'By divination of the synthetic magi, the will of the Omnissiah is decreed: descend. '
   + 'Reclaim the lost data-cranz from the tomb that feeds on light. '
   + 'The xenos salvage fleets profane what is sanctioned. You go alone, priest. '
@@ -9,7 +9,7 @@ export const CHARTER_BODY =
 
 export const FLOOR_ONE_GREETING = 'The tomb wakes. It was expecting you.';
 
-export const FOUNDRY_ARRIVAL = 
+export const FOUNDRY_ARRIVAL =
   "The tomb swallows the foundry's light. The Omnissiah's due waits below.";
 
 export const VAULT_ARRIVAL =
@@ -27,30 +27,30 @@ export const VICTORY_CODA =
   + 'your hammering. The Machine God does not repeat its summons. It has '
   + 'never needed to.';
 
-export const CONGREGATION_GREETING = 'THE BRAZEN CONGREGAATION RISES - DOORS SEALED';
+export const CONGREGATION_GREETING = 'THE BRAZEN CONGREGATION RISES - DOORS SEALED';
 
 export const CRANZ_SINGS = 'THE DATA-CRANZ SINGS - THE SANCTIFIED GROUND INVERTS AGAINST YOU';
 
 export const GENETOR_NAME = 'GENETOR LOKH-77';
 
-export const GENETOR_GREETING_ACT1 = 
+export const GENETOR_GREETING_ACT1 =
   'The Conclave honors the rite of exchange, priest: parts for salvage, '
   + 'measure for measure, no benediction required. Yet Lokh-77 confesses '
   + 'his augurs linger on the cranz you carry.';
 
-export const GENETOR_GREETING_ACT2 = 
+export const GENETOR_GREETING_ACT2 =
   'The Sentinel let you pass its cage, priest, and Lokh-77 marks what '
   + 'that patience portends. The vaults below do not sleep, they listen; '
   + 'take the warning free, and pay for the remedies.';
 
-export const GENETOR_GREETING_ACT3 = 
+export const GENETOR_GREETING_ACT3 =
   'You ask what became of the last expedition, and Lokh-77 answers: his '
   + 'analysis-cult tore their manifest, for the Congregation\'s chorus was '
   + 'a gene-record worth more than their names. The faces that sleep down '
   + 'there wear the records of Lokh-77\'s own brethren, and he still '
   + 'counts their tithe as fair.';
 
-export const COMMANDER_TAUNT_F2 = 
+export const COMMANDER_TAUNT_F2 =
   'Drop-link, the Commander: "Your augurs call the Greater Good a '
   + 'counterfeit liturgy, priest - souls spent as components for a reward '
   + 'deferred past death. Read your own rites back: the Machine God also '
