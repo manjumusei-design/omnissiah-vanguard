@@ -297,3 +297,127 @@ function repairEnvelope(data: SaveData): boolean {
   });
   return migrated;
 }
+
+function repairFloorNumber(data: SaveData): boolean {
+  if (Number.isInteger(data.floorNumber) && data.floorNumber >= 1 && data.floorNumber <= FINAL_FLOOR) {
+    return false;
+  }
+  data.floorNumber = !Number.isInteger(data.floorNumber) || data.floorNumber < 1 ? 1: FINAL_FLOOR;
+  return true;
+}
+
+function repairRoomPackSeeds(data: SaveData): boolean {
+  let migrated = false;
+  for (const room of data.floor.rooms) {
+    if (!roomFightUsesPackSeed(room) || room.packSeed !== undefined) continue;
+    room.packSeed = roomPackSeed(data.floorNumber, room.id, data.rngState ?? 0);
+    migrated = true;
+  }
+  return migrated;
+}
+
+function roomFightUsesPackSeed(room: DungeonFloor['rooms'][number]): boolean {
+  return room.type === 'combat'
+  && room.boss !== true
+  && room.commander !== true
+  && room.congregation !== true;
+}
+
+function repairIntegrity(data: SaveData): void {
+  if (data.playerHp <= 0) {
+    data.lost = true;
+    return;
+  }
+  data.playerHp = Math.min(data.playerHp, maxHpForRelics(data.run.relics));
+}
+
+export function deserialize(raw: string | null): SaveData | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const data = parsed as SaveData;
+  if (data.version !== SAVE_VERSION) return null;
+  if (!isRecord(data.run) || !isRecord(data.floor) || !Array.isArray(data.floor.rooms)
+    || !Array.isArray(data.floor.board) || !Array.isArray(data.explored)
+    || !isFiniteNumber(data.playerHp)) return null;
+  const floorNumberMigrated = repairFloorNumber(data);
+  const floorRebuilt = rebuildFloor(data);
+  const migrationNotes: string[] = [];
+  const runMigrated = repairRun(data.run, createRun(), migrationNotes);
+  const envelopeMigrated = repairEnvelope(data);
+  const packSeedsMigrated = repairRoomPackSeeds(data);
+  if (data.pendingReward !== undefined && !validPendingReward(data.pendingReward, data.run)) {
+    delete data.pendingReward;
+  }
+  repairIntegrity(data);
+  if (data.floor.terrain === undefined) data.floor.terrain = deriveFloorTerrain(data.floor.board);
+  if (!Number.isInteger(data.run.fightsWon) || data.run.fightsWon < 0) data.run.fightsWon = 0;
+  if (runMigrated || envelopeMigrated || floorNumberMigrated || floorRebuilt || packSeedsMigrated) {
+    data.migrated = true;
+  }
+  if (migrationNotes.length > 0) data.migrationNotes = migrationNotes;
+  return data;
+}
+
+export type SaveOutcome = 
+  | { kind: 'absent' }
+  | { kind: 'corrupt' }
+  | { kind: 'outdated'; version: number }
+  | { kind: 'loaded'; save: SaveData };
+
+function savedVersion(raw: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isFiniteNumber(parsed.version) || parsed.version === SAVE_VERSION) {
+      return null;
+    }
+    return parsed.version;
+  } catch {
+    return null;
+  }
+}
+
+export function readSaveOutcome(store: KVStore): SaveOutcome {
+  let raw: string | null = null;
+  try {
+    raw = store.getItem(SAVE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw === null) return { kind: 'absent' };
+  let save: SaveData | null = null;
+  try {
+    save = deserialize(raw);
+  } catch {
+    save = null;
+  }
+  if (save !== null) return { kind: 'loaded', save };
+  const version = savedVersion(raw);
+  return version === null ? { kind: 'corrupt' } : { kind: 'outdated', version };
+}
+
+export function readSave(store: KVStore): SaveData | null {
+  const outcome = readSaveOutcome(store);
+  return outcome.kind === 'loaded' ? outcome.save : null;
+}
+
+export function writeSave(store: KVStore, data: SaveData): boolean {
+  try {
+    store.setItem(SAVE_KEY, serialize(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearSave(store: KVStore): void {
+  try {
+    store.removeItem(SAVE_KEY);
+  } catch {
+  }
+}
