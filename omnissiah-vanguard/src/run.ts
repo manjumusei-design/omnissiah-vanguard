@@ -256,3 +256,126 @@ function isStatusApplyingCard(def: CardDef): boolean {
       || (effect.kind === 'damage' && (effect.corrupt === true || effect.scramble === true)),
   );
 }
+
+function isPurgationCard(def: CardDef): boolean {
+  const effects = [def.effect, ...(def.second ? [def.second] : [])];
+  return effects.some(
+    (effect) => effect.kind === 'shieldBreak'
+      || effect.kind === 'corruptionConversion'
+      || effect.kind === 'choirCounterSong'
+      || effect.kind === 'momentumDenial',
+  );
+}
+
+function isTurretCard(def: CardDef): boolean {
+  const effects = [def.effect, ...(def.second ? [def.second] : [])];
+  return effects.some(
+    (effect) => effect.kind === 'summonTurret'
+      || effect.kind === 'summonCantor'
+      || effect.kind === 'turretConqueror'
+      || effect.kind === 'turretProtector'
+      || effect.kind === 'turretVerdict',
+  );
+}
+
+export function cardRewardWeight(id: string, dominant: DoctrineId | null, lead: number = 2): number {
+  const def = CARDS.find((card) => card.id === id);
+  if (!def) return 0;
+  const aligned = dominant !== null && DOCTRINES[id] === dominant;
+  const alignedShare = lead === 1 ? 0.5 : 0.6;
+  const base = aligned
+    ? alignedShare / CARDS.filter((card) => DOCTRINES[card.id] === dominant).length
+    : 0.4 / CARDS.filter((card) => DOCTRINES[card.id] !== dominant).length;
+  const signature = dominant === 'litanist' && isStatusApplyingCard(def)
+    || dominant === 'entropy-weaver' && def.hpCost !== undefined
+    || dominant === 'purgation' && isPurgationCard(def)
+    || dominant === 'transcendent' && def.hpCost !== undefined
+    || dominant === 'cantor' && def.canticle === true
+    || dominant === 'datasmith' && isTurretCard(def);
+  return signature ? base * SIGNATURE_WEIGHT_MULTIPLIER : base;
+}
+
+export interface RunState {
+  deck: string[];
+  fusedCards: FusedCardDef[];
+  fightsWon: number;
+  relics: string[];
+  upgrades: UpgradeMap;
+  kills: number;
+  killsByType: Partial<Record<EnemyTypeId, number>>;
+  encounteredByType: Partial<Record<EnemyTypeId, number>>;
+  sentinelPhase2Survived: boolean;
+  chambersCleared: number;
+  floorsCleared: number;
+  turns: number;
+  tunesUsed: number;
+  parts: number;
+  tuneSlotsBonus: number;
+  floorModifier: ModifierId | null;
+  crusade: CrusadeId | null;
+}
+
+export const TUNE_SLOTS_PER_RUN = 3;
+
+export function createRun(): RunState {
+  return {
+    deck: [...STARTER_DECK],
+    fusedCards: [],
+    fightsWon: 0,
+    relics: [],
+    upgrades: {},
+    kills: 0,
+    killsByType: {},
+    encounteredByType: {},
+    sentinelPhase2Survived: false,
+    chambersCleared: 0,
+    floorsCleared: 0,
+    turns: 0,
+    tunesUsed: 0,
+    parts: 0,
+    tuneSlotsBonus: 0,
+    floorModifier: null,
+    crusade: null,
+  };
+}
+
+export function doctrineHintss(deck: string[]): DoctrineHints {
+  const hints: DoctrineHints = {
+    sanctifier: 0,
+    'lash-dancer': 0,
+    warden: 0,
+    skirmisher: 0,
+    litanist: 0,
+    'entropy-weaver': 0,
+    purgation: 0,
+    transcendent: 0,
+    cantor: 0,
+    datasmith: 0,
+  };
+  for (const id of deck) {
+    const doctrine = DOCTRINES[id];
+    if (doctrine) hints[doctrine] += 1;
+  }
+  return hints;
+}
+
+export function dominantDoctrine(hints: DoctrineHints): DoctrineId | null {
+  let best: DoctrineId | null = null;
+  let tied = false;
+  for (const doctrine of Object.keys(hints) as DoctrineId[]) {
+    if (hints[doctrine] === 0) continue;
+    if (best === null || hints[doctrine] > hints[best]) {
+      best = doctrine;
+      tied = false;
+    } else if (hints[doctrine] === hints[best]) {
+      tied = true;
+    }
+  }
+  return tied ? null : best;
+}
+
+function doctrineLead(hints: DoctrineHints): number {
+  const counts = (Object.values(hints) as number[]).sort((a, b) => b - a);
+  return (counts[0] ?? 0) - (counts[1] ?? 0);
+}
+
