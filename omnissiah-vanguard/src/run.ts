@@ -502,3 +502,150 @@ function deckWithoutCopy(deck: string[], id: string): string[] {
   const index = deck.indexOf(id);
   return [...deck.slice(0, index), ...deck.slice(index + 1)];
 }
+
+export const MAX_CAST_STAGES = 2;
+
+export function fuseCards(
+  run: RunState,
+  cardAId: string,
+  cardBId: string,
+  rng: () => number,
+  cost: number = FUSION_COST,
+): RunState {
+  if (run.parts < cost) return run;
+  if (isFusedId(cardAId) || isFusedId(cardBId)) return run;
+  const a = CARDS.find((card) => card.id === cardAId);
+  const b = CARDS.find((card) => card.id === cardBId);
+  if (!a || !b) return run;
+  if (cardTargetStages(a).length + cardTargetStages(b).length > MAX_CAST_STAGES) return run;
+  const copiesA = run.deck.filter((id) => id === cardAId).length;
+  const copiesB = run.deck.filter((id) => id === cardBId).length;
+  if (cardAId === cardBId ? copiesA < 2 : copiesA < 1 || copiesB < 1) return run;
+  const taken = new Set((run.fusedCards ?? []).map((card) => card.name));
+  let name = fusedCardName(a, b, rng);
+  while (taken.has(name)) name = fusedCardName(a, b, rng);
+  const hpCost = Math.max(a.hpCost ?? 0, b.hpCost ?? 0);
+  const fused: FusedCardDef = {
+    id: fusedId(a.id, b.id),
+    name,
+    cost: fusedCost(a, b),
+    hpCost: hpCost > 0 ? hpCost : undefined,
+    kind: a.kind,
+    blurb: `${a.blurb} ${b.blurb}`,
+    effect: a.effect,
+    fused: true,
+    fusedFrom: [a.id, b.id],
+  };
+  const deck = deckWithoutCopy(deckWithoutCopy(run.deck, cardAId), cardBId);
+  return {
+    ...run,
+    deck: [...deck, fused.id],
+    fusedCards: [...(run.fusedCards ?? []), fused],
+    parts: run.parts - cost,
+  };
+}
+
+export function addParts(run: RunState, amount: number): RunState {
+  return { ...run, parts: run.parts + amount };
+}
+
+export function payParts(run: RunState, cost: number): RunState {
+  return { ...run, parts: run.parts - cost };
+}
+
+export type ShopOfferKind = 'relic' | 'purge' | 'tune-slot' | 'heal' | 'restore';
+
+export const SHOP_PRICES: Record<ShopOfferKind, number> = {
+  relic: 12,
+  purge: 10,
+  'tune-slot': 6,
+  heal: 5,
+  restore: 12,
+};
+
+export interface ShopOffer {
+  kind: ShopOfferKind;
+  cost: number;
+  relicId?: string;
+}
+
+export interface ShopVisit {
+  offers: ShopOffer[];
+  bought: ShopOfferKind[];
+}
+
+export function rollShopStock(ownedRelics: string[], rng: () => number): ShopOffer[] {
+  const unownedRelics = Object.keys(RELICS).filter((id) => !ownedRelics.includes(id));
+  const pool: ShopOfferKind[] = (Object.keys(SHOP_PRICES) as ShopOfferKind[])
+    .filter((kind) => kind !== 'restore' && (kind !== 'relic' || unownedRelics.length > 0));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+  }
+  const count = Math.min(rng() < 0.5 ? 4 : 3, pool.length);
+  return pool.slice(0, count).map((kind) => {
+    if (kind !== 'relic') return { kind, cost: SHOP_PRICES[kind] };
+    const index = Math.floor(rng() * unownedRelics.length);
+    return { kind, cost: SHOP_PRICES[kind], relicId: unownedRelics[index]! };
+  });
+}
+
+export function addRelic(run: RunState, id: string): RunState {
+  if (run.relics.includes(id)) return run;
+  return { ...run, relics: [...run.relics, id] };
+}
+
+export function recordWin(run: RunState): RunState{
+  return { ...run, fightsWon: run.fightsWon + 1 };
+}
+
+export function recordDescend(run: RunState): RunState {
+  return { ...run, floorsCleared: run.floorsCleared + 1 };
+}
+
+export function recordVictory(run: RunState, finalFloor: number): RunState {
+  return { ...run, floorsCleared: Math.max(run.floorsCleared, finalFloor) };
+}
+
+export function markEncountered(
+  encounteredByType: Partial<Record<EnemyTypeId, number>>,
+  typeId: EnemyTypeId,
+): Partial<Record<EnemyTypeId, number>> {
+  if (encounteredByType[typeId] !== undefined) return encounteredByType;
+  return { ...encounteredByType, [typeId]: 1 };
+}
+
+export function addKillsByType(
+  killsByType: Partial<Record<EnemyTypeId, number>>,
+  delta: Partial<Record<EnemyTypeId, number>>,
+): Partial<Record<EnemyTypeId, number>> {
+  const merged: Partial<Record<EnemyTypeId, number>> = { ...killsByType };
+  for (const [typeId, count] of Object.entries(delta)) {
+    if ((count ?? 0) > 0) {
+      merged[typeId as EnemyTypeId] = (merged[typeId as EnemyTypeId] ?? 0) + count!;
+    }
+  }
+  return merged;
+}
+
+export interface RunSummary {
+  floorsCleared: number;
+  chambersCleared: number;
+  kills: number;
+  relics: number;
+  deckSize: number;
+  hp: number;
+  turns: number;
+}
+
+export function runSummary(run: RunState, hp: number): RunSummary {
+  return {
+    floorsCleared: run.floorsCleared,
+    chambersCleared: run.chambersCleared,
+    kills: run.kills,
+    relics: run.relics.length,
+    deckSize: run.deck.length,
+    hp,
+    turns: run.turns,
+  };
+}
