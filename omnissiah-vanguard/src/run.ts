@@ -379,3 +379,126 @@ function doctrineLead(hints: DoctrineHints): number {
   return (counts[0] ?? 0) - (counts[1] ?? 0);
 }
 
+export function rollRewards(
+  fightNumber: number,
+  relics: string[],
+  deck: string[],
+  rng: () => number,
+  floorNumber?: number,
+  conditions: RewardConditions = {},
+): Reward[] {
+  if (deck.length >= DECK_CAP) return [];
+  const hints = doctrineHints(deck);
+  const dominant = dominantDoctrine(hints);
+  const lead = doctrineLead(hints);
+  const healWeight = healOfferWeight(deck, floorNumber);
+  const weightOf = (id: string): number => {
+    if (HEAL_CARD_IDS.has(id)) return cardRewardWeight(id, null) + healWeight;
+    return cardRewardWeight(id, dominant, lead);
+  };
+
+  const remaining = CARDS
+    .filter((card) => conditionalCardOfferable(card, conditions))
+    .map((card) => card.id);
+  const relicPool = Object.keys(RELICS).filter((id) => !relics.includes(id));
+  const rewards: Reward[] = [];
+  while (rewards.length < 3) {
+    const relicOk = fightNumber >= 2 && relicPool.length > 0;
+    const cardOk = remaining.length > 0;
+    if (!relicOk && !cardOk) break;
+    if (relicOk && (!cardOk || rng() < RELIC_REWARD_CHANCE)) {
+      const index = Math.floor(rng() * relicPool.length);
+      rewards.push({ kind: 'relic', id: relicPool.splice(index, 1)[0]! });
+    } else {
+      const total = remaining.reduce((sum, id) => sum + weightOf(id), 0);
+      let roll = rng() * total;
+      let picked = remaining.length - 1;
+      for (let i = 0; i < remaining.length; i++) {
+        roll -= weightOf(remaining[i]!);
+        if (roll <= 0) {
+          picked = i;
+          break;
+        }
+      }
+      rewards.push({ kind: 'card', id: remaining.splice(picked, 1)[0]! });
+    }
+  }
+  return rewards;
+}
+
+export function rollConclaveVisit(
+  run: RunState,
+  rng: () => number,
+  floorNumber?: number,
+  floorHasVent?: boolean,
+): { cards: Reward[]; shop: ShopVisit } {
+  const shop: ShopVisit = { offers: rollShopStock(run.relics, rng), bought: [] };
+  const shopRelics = shop.offers.flatMap((offer) =>
+    offer.kind === 'relic' && offer.relicId !== undefined ? [offer.relicId] : []);
+  const cards = rollRewards(
+    run.fightsWon + 1,
+    [...run.relics, ...shopRelics],
+    run.deck,
+    rng,
+    floorNumber,
+    { crusade: run.crusade, floorHasVent },
+  );
+  return { cards, shop };
+}
+
+export function addReward(run: RunState, cardId: string): RunState {
+  if (run.deck.length >= DECK_CAP) return run;
+  return {...run, deck: [...run.deck, cardId] };
+}
+
+export function purgeCard(run: RunState, cardId: string): RunState {
+  const index = run.deck.indexOf(cardId);
+  if (index === -1) return run;
+  const deck = [...run.deck];
+  deck.splice(index, 1);
+  return { ...run, deck };
+}
+
+export const FUSION_COST = 12;
+
+const FUSED_NAME_FIRSTS = [
+  'Threnody',
+  'Litany',
+  'Canticle',
+  'Psalm',
+  'Anthem',
+  'Dirge',
+  'Octave',
+  'Homily',
+  'Lament',
+  'Antiphon',
+];
+
+const FUSED_NAME_SECONDS = [
+  'of the Plasmic Hymn',
+  'of Unbroken Code',
+  'of the Severed Circuit',
+  'of Sacred Unction',
+  'of the Silent Forge',
+  'of Rusted Devotion',
+  'of the Motive Force',
+  'of Void-Tempered Brass',
+  'of the First Principle',
+  'of Binharic Grace',
+];
+
+export function fusedCardName(a: CardDef, b: CardDef, rng: () => number): string {
+  const first = FUSED_NAME_FIRSTS[Math.floor(rng() * FUSED_NAME_FIRSTS.length)]!;
+  const second = FUSED_NAME_SECONDS[Math.floor(rng() * FUSED_NAME_SECONDS.length)]!;
+  return `${first} ${second}`;
+}
+
+export function fusedCost(a: CardDef, b: CardDef): number {
+  if (a.cost === 0 && b.cost === 0) return 1;
+  return Math.min(a.cost, b.cost);
+}
+
+function deckWithoutCopy(deck: string[], id: string): string[] {
+  const index = deck.indexOf(id);
+  return [...deck.slice(0, index), ...deck.slice(index + 1)];
+}
