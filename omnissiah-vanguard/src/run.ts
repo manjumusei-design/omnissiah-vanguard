@@ -214,3 +214,45 @@ function conditionalCardOfferable(def: CardDef, conditions: RewardConditions): b
   }
   return true;
 }
+
+const RELIC_REWARD_CHANCE = 0.3;
+
+const SIGNATURE_WEIGHT_MULTIPLIER = 2;
+
+const HEAL_WEIGHT_BY_FLOOR: Record<number, number> = {
+  1: 0.02,
+  2: 0.1,
+  3: 0.1,
+  4: 0.05,
+  5: 0.03,
+  6: 0.03,
+}
+
+const HEAL_CAPACITY = 2;
+
+const HEAL_CARD_IDS: ReadonlySet<string> = new Set(
+  CARDS.filter((card) => card.effect.kind === 'heal').map((card) => card.id),
+);
+
+function deckHealCount(deck: string[]): number {
+  return deck.filter((id) => HEAL_CARD_IDS.has(id)).length;
+}
+
+function healOfferWeight(deck: string[], floorNumber: number | undefined): number {
+  const taper = floorNumber === undefined ? 0 : HEAL_WEIGHT_BY_FLOOR[floorNumber] ?? 0;
+  const capacityLeft = Math.max(0, HEAL_CAPACITY - deckHealCount(deck));
+  return taper * (capacityLeft / HEAL_CAPACITY);
+}
+
+function isStatusApplyingCard(def: CardDef): boolean {
+  const effects = [def.effect, ...(def.second ? [def.second] : [])];
+  return effects.some(
+    (effect) => effect.kind === 'weaken'
+      || effect.kind === 'entropicApply'
+      || effect.kind === 'entropicWave'
+      || effect.kind === 'firewall'
+      || effect.kind === 'brand'
+      || effect.kind === 'suppressRepair'
+      || (effect.kind === 'damage' && (effect.corrupt === true || effect.scramble === true)),
+  );
+}
