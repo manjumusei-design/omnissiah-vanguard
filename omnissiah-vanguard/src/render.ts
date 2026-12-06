@@ -1284,7 +1284,7 @@ interface LabelRecord {
   reassembly: number | null;
 }
 
-interface PlacedRect{
+interface PlacedRect {
   left: number;
   right: number;
   top: number;
@@ -1458,7 +1458,7 @@ function drawUnitLabels(
   ctx.textAlign = 'left';
 }
 
-function drawPadlock(ctx: CanvasRenderingContext2D, x: number, y: number, metrics : LabelMetrics): void {
+function drawPadlock(ctx: CanvasRenderingContext2D, x: number, y: number, metrics: LabelMetrics): void {
   const shackleTop = 2.5 * metrics.scale;
   ctx.strokeStyle = BRASS;
   ctx.beginPath();
@@ -1757,7 +1757,7 @@ export function drawScene(
   }
 
   const gravArt = statusTileTexture('gravwell');
-  if(gravArt) {
+  if (gravArt) {
     for (const key of scene.gravWellTiles) {
       if (!seen(key)) continue;
       const g = parseKey(key);
