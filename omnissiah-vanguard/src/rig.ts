@@ -13,7 +13,8 @@ import {
   WHITE,
 } from './palette';
 import { loadArtImage, type ArtImage } from './assets';
-import { ENEMY_TYPES, spriteFile, type EnemyIdle, type EnemyTypeId } from './enemies';
+import { codexPortraitFile } from './codex';
+import { ENEMY_TYPES, eliteSpriteFile, spriteFile, type EnemyIdle, type EnemyTypeId } from './enemies';
 import type { Facing, Unit } from './units';
 
 export const PART_SIZE = 32;
@@ -263,15 +264,105 @@ const enemyArt: Record<EnemyTypeId, ArtImage | null> = {
   immortal: null,
   wraith: null,
   sentinel: null,
+  'kroot-hound': null,
+  'fire-warrior': null,
+  'kroot-carnivore': null,
+  'gun-drone': null,
+  'xv8-crisis-suit': null,
+  'canoptek-spyder': null,
+  'tomb-blade': null,
+  'tau-pathfinder': null,
+  deathmark: null,
+  gretchin: null,
+  'ork-boy': null,
+  'ork-kommando': null,
+  'ork-nob': null,
+  'corrupted-servitor': null,
+  'heretek-husk': null,
+  'chaos-spawn': null,
+  'possessed-cantor': null,
+  'congregation-core': null,
+  'congregation-satellite': null,
 };
+
+const eliteArt: Record<EnemyTypeId, ArtImage | null> = {
+  scarab: null,
+  'scarab-half': null,
+  warrior: null,
+  immortal: null,
+  wraith: null,
+  sentinel: null,
+  'kroot-hound': null,
+  'fire-warrior': null,
+  'kroot-carnivore': null,
+  'gun-drone': null,
+  'xv8-crisis-suit': null,
+  'canoptek-spyder': null,
+  'tomb-blade': null,
+  'tau-pathfinder': null,
+  deathmark: null,
+  gretchin: null,
+  'ork-boy': null,
+  'ork-kommando': null,
+  'ork-nob': null,
+  'corrupted-servitor': null,
+  'heretek-husk': null,
+  'chaos-spawn': null,
+  'possessed-cantor': null,
+  'congregation-core': null,
+  'congregation-satellite': null,
+};
+
+const codexArt: Record<EnemyTypeId, ArtImage | null> = {
+  scarab: null,
+  'scarab-half': null,
+  warrior: null,
+  immortal: null,
+  wraith: null,
+  sentinel: null,
+  'kroot-hound': null,
+  'fire-warrior': null,
+  'kroot-carnivore': null,
+  'gun-drone': null,
+  'xv8-crisis-suit': null,
+  'canoptek-spyder': null,
+  'tomb-blade': null,
+  'tau-pathfinder': null,
+  deathmark: null,
+  gretchin: null,
+  'ork-boy': null,
+  'ork-kommando': null,
+  'ork-nob': null,
+  'corrupted-servitor': null,
+  'heretek-husk': null,
+  'chaos-spawn': null,
+  'possessed-cantor': null,
+  'congregation-core': null,
+  'congregation-satellite': null,
+};
+
+let sentinelAwakenedArt: ArtImage | null = null;
 
 export async function loadEnemyArt(): Promise<void> {
   const ids = Object.keys(ENEMY_TYPES) as EnemyTypeId[];
-  const images = await Promise.all(ids.map((id) => loadArtImage(spriteFile(id))));
+  const eliteFiles = ids.map((id) => eliteSpriteFile(id));
+  const [images, eliteImages, awakened, codexImages] = await Promise.all([
+    Promise.all(ids.map((id) => loadArtImage(spriteFile(id)))),
+    Promise.all(eliteFiles.map((file) => (file ? loadArtImage(file) : Promise.resolve(null)))),
+    loadArtImage(ART_ROOT + 'sentinel-awakened.png'),
+    Promise.all(ids.map((id) => loadArtImage(codexPortraitFile(id)))),
+  ]);
   for (const [index, id] of ids.entries()) {
     enemyArt[id] = images[index] ?? null;
+    eliteArt[id] = eliteImages[index] ?? null;
+    codexArt[id] = codexImages[index] ?? null;
     if (!images[index]) console.log(`enemy art: fallback to painted sprite ${id}`);
+    if (eliteFiles[index] && !eliteImages[index]) {
+      console.log(`enemy art: elite ${id} falls back to the base sprite`);
+    }
   }
+  sentinelAwakenedArt = awakened;
+  if (!awakened) console.log('enemy art: awakened sentinel falls back to the base sprite');
 }
 
 function drawArt(
@@ -374,15 +465,30 @@ const BOB_AMPLITUDE_PX = 1.5;
 const WOBBLE_RADIANS = (2 * Math.PI) / 180;
 
 export function prefersReducedMotion(): boolean {
+  if (forcedReducedMotion) return true;
   return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+let forcedReducedMotion = false;
+
+export function setForcedReducedMotion(forced: boolean): void {
+  forcedReducedMotion = forced;
+}
+
 export interface Gait {
-  bobPx: number; 
+  bobPx: number;
   wobbleRad: number;
-  legFrame: 0 | 1; 
+  legFrame: 0 | 1;
+}
+
+export const PRIEST_IDLE_BOB_PX = 2;
+
+export function priestIdleBob(phase: number): number {
+  if (prefersReducedMotion()) return 0;
+  const wave = Math.sin(phase * Math.PI * 2) * PRIEST_IDLE_BOB_PX;
+  return wave === 0 ? 0 : -wave;
 }
 
 export function gaitOffset(phase: number, moving: boolean, reducedMotion: boolean): Gait {
@@ -473,6 +579,25 @@ const paintScarab = (ctx: CanvasRenderingContext2D): void => {
 const enemyFallbackPainters: Record<EnemyTypeId, (ctx: CanvasRenderingContext2D) => void> = {
   scarab: paintScarab,
   'scarab-half': paintScarab,
+  'kroot-hound': paintScarab,
+  'fire-warrior': paintScarab,
+  'kroot-carnivore': paintScarab,
+  'gun-drone': paintScarab,
+  'xv8-crisis-suit': paintScarab,
+  'canoptek-spyder': paintScarab,
+  'tomb-blade': paintScarab,
+  'tau-pathfinder': paintScarab,
+  deathmark: paintScarab,
+  gretchin: paintScarab,
+  'ork-boy': paintScarab,
+  'ork-kommando': paintScarab,
+  'ork-nob': paintScarab,
+  'corrupted-servitor': paintScarab,
+  'heretek-husk': paintScarab,
+  'chaos-spawn': paintScarab,
+  'possessed-cantor': paintScarab,
+  'congregation-core': paintScarab,
+  'congregation-satellite': paintScarab,
   warrior: (ctx) => {
     outlinedRect(ctx, 12, 24, 3, 5, GUNMETAL);
     outlinedRect(ctx, 17, 24, 3, 5, GUNMETAL);
@@ -523,7 +648,12 @@ const enemyFallbackPainters: Record<EnemyTypeId, (ctx: CanvasRenderingContext2D)
 
 const enemyFallbackCache: Partial<Record<EnemyTypeId, HTMLCanvasElement>> = {};
 
-function enemySprite(id: EnemyTypeId): ArtImage {
+function enemySprite(id: EnemyTypeId, elite = false, awakened = false): ArtImage {
+  if (awakened && id === 'sentinel' && sentinelAwakenedArt) return sentinelAwakenedArt;
+  if (elite) {
+    const art = eliteArt[id];
+    if (art) return art;
+  }
   const art = enemyArt[id];
   if (art) return art;
   const cached = enemyFallbackCache[id];
@@ -544,8 +674,10 @@ function idleOffset(idle: EnemyIdle, phase: number): { x: number; y: number } {
 export interface EnemyDrawOptions {
   flip?: boolean;
   alpha?: number;
-  flash?: number; 
-  tint?: number; 
+  flash?: number;
+  tint?: number;
+  elite?: boolean;
+  awakened?: boolean;
 }
 
 export function drawEnemy(
@@ -566,7 +698,7 @@ export function drawEnemy(
   const top = fy + (offset.y - 31) * type.scale;
   const width = PART_SIZE * type.scale;
   const height = PART_SIZE * type.scale;
-  const sprite = enemySprite(typeId);
+  const sprite = enemySprite(typeId, opts.elite ?? false, opts.awakened ?? false);
   ctx.globalAlpha = alpha;
   if (opts.flip) {
     ctx.drawImage(sprite, left + width, top, -width, height);
@@ -584,6 +716,26 @@ export function drawEnemy(
 }
 
 const spriteTopRows = new Map<EnemyTypeId, number>();
+
+export function drawEnemyPortrait(
+  ctx: CanvasRenderingContext2D,
+  typeId: EnemyTypeId,
+  size: number,
+  silhouette = false,
+): void {
+  const sprite = codexArt[typeId] ?? enemySprite(typeId);
+  ctx.clearRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = false;
+  const draw = size * 0.92;
+  const offset = (size - draw) / 2;
+  ctx.drawImage(sprite, offset, offset, draw, draw);
+  if (silhouette) {
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = SLATE_DARK;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}
 
 export function enemySpriteTopRow(typeId: EnemyTypeId): number {
   const cached = spriteTopRows.get(typeId);
@@ -683,7 +835,7 @@ function drawSilhouetteOverlay(
   ctx.globalAlpha = alpha;
   if (flip) {
     ctx.drawImage(flashScratch, left + width, top, -width, height);
-  } else { 
+  } else {
     ctx.drawImage(flashScratch, left, top, width, height);
   }
   ctx.globalAlpha = 1;
