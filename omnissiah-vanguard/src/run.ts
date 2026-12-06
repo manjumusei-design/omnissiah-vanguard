@@ -1,0 +1,216 @@
+import { CARDS, type CardDef } from './cards';
+import { STARTER_DECK } from './combat';
+import type { EnemyTypeId } from './enemies';
+import type { ModifierId } from './modifiers';
+import { RELICS } from './relics';
+
+export type { ModifierId };
+import { cardTargetStages, fusedId, isFusedId, type FusedCardDef, type UpgradeMap } from './upgrades';
+
+export const DECK_CAP = 30;
+
+export type DoctrineId = 'sanctifier' | 'lash-dancer' | 'warden' | 'skirmisher' | 'litanist' | 'entropy-weaver' | 'purgation' | 'transcendent' | 'cantor' | 'datasmith';
+
+export const DOCTRINES: Record<string, DoctrineId> = {
+  consecrate: 'sanctifier',
+  'consecrated-ground': 'sanctifier',
+  'rad-cleansing': 'sanctifier',
+  severance: 'lash-dancer',
+  'melta-chant': 'lash-dancer',
+  'skull-reaper': 'lash-dancer',
+  'binharic-lash': 'lash-dancer',
+  'cog-step': 'lash-dancer',
+  'machine-blessing': 'warden',
+  'repair-litany': 'warden',
+  'servitor-turret': 'warden',
+  'servo-skull': 'skirmisher',
+  'binary-chant': 'skirmisher',
+  'rite-of-calculation': 'skirmisher',
+  'stasis-hymn': 'skirmisher',
+  'censure-beam': 'sanctifier',
+  'rite-of-supplication': 'sanctifier',
+  'ferric-torch': 'lash-dancer',
+  'threnody-of-rust': 'lash-dancer',
+  'iron-vigil': 'warden',
+  'servo-stride': 'skirmisher',
+  'zealot-stance': 'lash-dancer',
+  'aegis-stance': 'warden',
+  'overwatch-rite': 'warden',
+  'plasma-vent': 'lash-dancer',
+  'raster-collapse': 'lash-dancer',
+  'litany-sequence': 'skirmisher',
+  'binary-relay': 'skirmisher',
+  'ferro-blessing': 'warden',
+  'servo-aegis': 'warden',
+  'cudgel-of-faith': 'lash-dancer',
+  'entropic-imposition': 'litanist',
+  'entropy-cascade': 'litanist',
+  'entropic-reckoning': 'litanist',
+  'dissolution-psalm': 'litanist',
+  'firewall-litany': 'litanist',
+  'censure-mark': 'litanist',
+  'revealing-chorus': 'litanist',
+  'suppression-hymn': 'litanist',
+  'vital-circuit': 'entropy-weaver',
+  'sanguine-offering': 'entropy-weaver',
+  'binary-tithe': 'entropy-weaver',
+  'data-overclock': 'entropy-weaver',
+  'twin-consecration': 'sanctifier',
+  'sanctified-blast': 'sanctifier',
+  'auspex-litany': 'skirmisher',
+  'lumen-stance': 'skirmisher',
+  'vent-shielding': 'skirmisher',
+  'shield-breaker-rite': 'purgation',
+  'phase-lock-litany': 'purgation',
+  'waaagh-dampener': 'purgation',
+  'momentum-denial': 'purgation',
+  'corruption-conversion': 'purgation',
+  'choir-counter-song': 'purgation',
+  'gas-filtration': 'warden',
+  'crusaders-tithe': 'entropy-weaver',
+  'debt-ledger': 'skirmisher',
+  'mechadendrite-lash': 'transcendent',
+  'electoo-overload': 'transcendent',
+  'sacred-unguents': 'transcendent',
+  'rite-of-setebos': 'transcendent',
+  'sacrificial-battery': 'transcendent',
+  'canticle-of-ignition': 'cantor',
+  'canticle-of-absolution': 'cantor',
+  'chorister-protocol': 'cantor',
+  'doxology-of-the-deeps': 'cantor',
+  'imperative-conqueror': 'datasmith',
+  'imperative-protector': 'datasmith',
+  'repair-cantor': 'datasmith',
+  'servitor-drill': 'datasmith',
+  'datasmiths-verdict': 'datasmith',
+};
+
+export type DoctrineHints = Record<DoctrineId, number>;
+
+export const SYNERGY_THRESHOLD = 4;
+
+const DOCTRINE_KEYS = ['sanctifier', 'lash-dancer', 'warden', 'skirmisher', 'litanist', 'entropy-weaver', 'purgation', 'transcendent', 'cantor', 'datasmith'] as const;
+
+export function doctrineSynergies(deck: string[]): DoctrineId[] {
+  const counts = new Map<DoctrineId, number>();
+  for (const id of deck) {
+    const doctrine = DOCTRINES[id];
+    if (doctrine) counts.set(doctrine, (counts.get(doctrine) ?? 0) + 1);
+  }
+  return DOCTRINE_KEYS.filter((doctrine) => (counts.get(doctrine) ?? 0) >= SYNERGY_THRESHOLD);
+}
+
+export type CrusadeId = 'bare-augmetics' | 'litany-of-debt' | 'silent-rites' | 'marked-by-the-void';
+
+export interface Crusade {
+  id: CrusadeId;
+  name: string;
+  drawback: string[];
+  payoff: string[];
+}
+
+export const CRUSADE_IDS: CrusadeId[] = [
+  'bare-augmetics',
+  'litany-of-debt',
+  'silent-rites',
+  'marked-by-the-void',
+];
+
+export const CRUSADES: Record<CrusadeId, Crusade> = {
+  'bare-augmetics': {
+    id: 'bare-augmetics',
+    name: 'BARE AUGMETICS',
+    drawback: [
+      'Deploy at 20 of 30 integrity.',
+      'The forge sanctum withholds its rejuvenation.',
+    ],
+    payoff: ['Every kill tithes 2 extra parts.'],
+  },
+  'litany-of-debt': {
+    id: 'litany-of-debt',
+    name: 'LITANY OF DEBT',
+    drawback: ['Genetor Lokh-77 marks the conclave\'s prices up by half again.'],
+    payoff: ['The recovered data-cranz sings 1.5x louder at the final consecration.'],
+  },
+  'silent-rites': {
+    id: 'silent-rites',
+    name: 'SILENT RITES',
+    drawback: ['Combo pricing is silenced: repeating a rite kind costs full price.'],
+    payoff: ['One extra Tune slot is welded open from the start.'],
+  },
+  'marked-by-the-void': {
+    id: 'marked-by-the-void',
+    name: 'MARKED BY THE VOID',
+    drawback: ['Every floor wakes strange: the calm roll is void.'],
+    payoff: ['Every boss kill tithes 4 extra parts.'],
+  },
+};
+
+export function drawCrusade(rng: () => number): CrusadeId {
+  return CRUSADE_IDS[Math.floor(rng() * CRUSADE_IDS.length)]!;
+}
+
+export const CRUSADE_STARTING_INTEGRITY = 20;
+export const CRUSADE_PARTS_PER_KILL = 2;
+export const CRUSADE_BOSS_PARTS = 4;
+export const CRUSADE_PRICE_MARKUP = 1.5;
+export const CRUSADE_SCORE_MULTIPLIER = 1.5;
+
+export function startingIntegrity(crusade: CrusadeId | null, maxHp: number): number {
+  return crusade === 'bare-augmetics' ? Math.min(CRUSADE_STARTING_INTEGRITY, maxHp) : maxHp;
+}
+
+export function sanctumHealBlocked(crusade: CrusadeId | null): boolean {
+  return crusade === 'bare-augmetics';
+}
+
+export function crusadePartsPerKill(crusade: CrusadeId | null): number {
+  return crusade === 'bare-augmetics' ? CRUSADE_PARTS_PER_KILL : 0;
+}
+
+export function crusadeBossParts(crusade: CrusadeId | null): number {
+  return crusade === 'marked-by-the-void' ? CRUSADE_BOSS_PARTS : 0;
+}
+
+export function genetorPrice(cost: number, crusade: CrusadeId | null): number {
+  return crusade === 'litany-of-debt' ? Math.ceil(cost * CRUSADE_PRICE_MARKUP) : cost;
+}
+
+export function comboPricingBlocked(crusade: CrusadeId | null): boolean {
+  return crusade === 'silent-rites';
+}
+
+export function crusadeScoreMultiplier(crusade: CrusadeId | null): number {
+  return crusade === 'litany-of-debt' ? CRUSADE_SCORE_MULTIPLIER : 1;
+}
+
+export function acceptCrusade(run: RunState, id: CrusadeId): RunState {
+  const sworn: RunState = { ...run, crusade: id };
+  if (id === 'silent-rites') return { ...sworn, tuneSlotsBonus: sworn.tuneSlotsBonus + 1 };
+  return sworn;
+}
+
+export type RewardKind = 'card' | 'relic';
+
+export interface Reward {
+  kind: RewardKind;
+  id: string;
+}
+
+export interface RewardConditions {
+  crusade?: CrusadeId | null;
+  floorHasVent?: boolean;
+}
+
+function conditionalCardOfferable(def: CardDef, conditions: RewardConditions): boolean {
+  const effects = [def.effect, ...(def.second ? [def.second] : [])];
+  const needsVent = effects.some(
+    (effect) => effect.kind === 'ventArmor' || effect.kind === 'overclock',
+  );
+  if (needsVent && conditions.floorHasVent === false) return false;
+  const needsDebtCrusade = effects.some((effect) => effect.kind === 'debtLedger');
+  if (needsDebtCrusade && conditions.crusade !== undefined && conditions.crusade !== 'litany-of-debt') {
+    return false;
+  }
+  return true;
+}
