@@ -1755,3 +1755,63 @@ export function drawScene(
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
+
+  const gravArt = statusTileTexture('gravwell');
+  if(gravArt) {
+    for (const key of scene.gravWellTiles) {
+      if (!seen(key)) continue;
+      const g = parseKey(key);
+      if (!tileDrawn(scene.board, scene.fog, scene.now, g.x, g.y)) continue;
+      let zoneAlpha = 0.55;
+      if (scene.fog) zoneAlpha *= revealAlpha(scene.now, scene.fog.revealed.get(key));
+      const s = toScreen(g);
+      const cx = s.x + camera.x;
+      const topCy = s.y + camera.y - tileRaise(scene.board, g.x, g.y);
+      ctx.globalAlpha = zoneAlpha;
+      drawDiamondTexture(ctx, gravArt, cx, topCy, 0, 0, gravArt.width);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  if (scene.showThreat) {
+    drawThreatRegion(ctx, scene, camera, seen);
+  }
+  if (scene.telegraph) {
+    drawTelegraph(ctx, scene.telegraph, scene.board, camera, scene.now, seen, scene.colorblind);
+  }
+  if (scene.echoTelegraph.length > 0) {
+    drawTelegraph(ctx, { tiles: scene.echoTelegraph, pattern: 'echo' }, scene.board, camera, scene.now, seen, scene.colorblind);
+  }
+  if (scene.chargeTiles.size > 0) {
+    drawCharges(ctx, scene.chargeTiles, scene.board, camera, scene.now, seen);
+  }
+  if (scene.reachable.size > 0) {
+    drawReachRegion(ctx, scene, camera);
+  }
+  drawTargetHighlights(ctx, scene, camera);
+  drawTutorialGlow(ctx, scene, camera);
+  if (scene.intent) {
+    drawIntent(ctx, scene.intent, camera);
+  }
+  if (scene.pendingPath && scene.pendingPath.length > 0) {
+    drawPendingPath(ctx, scene.pendingPath, camera);
+  }
+  if (scene.rejectedTiles.length > 0) {
+    drawRejectedTiles(ctx, scene.rejectedTiles, camera);
+  }
+
+  drawUnits(ctx, scene, camera, boardZoom);
+
+  for (const glow of scene.glows) {
+    drawGlow(ctx, glow, camera);
+  }
+  if (scene.ring) {
+    drawRing(ctx, scene.ring, camera);
+  }
+  if (scene.projectile) {
+    drawProjectile(ctx, scene.projectile, camera);
+  }
+  for (const floater of scene.floaters) {
+    drawFloater(ctx, floater, camera);
+  }
+}
