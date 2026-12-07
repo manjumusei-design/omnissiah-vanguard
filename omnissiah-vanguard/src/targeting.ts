@@ -17,7 +17,6 @@ import {
 import type { PendingAction } from './pending';
 import type { GridPos } from './projection';
 import { tileKey } from './threat';
-import { isNoTargetCast } from './targeting';
 import {
   boostedCardEffects,
   cardTargetStages,
@@ -265,4 +264,24 @@ export function isNoTargetCast(cardId: string): boolean {
   const card = resolveCard(cardId, []);
   if (!card) return false;
   return card.effect.kind === 'damage' && card.effect.shape === 'arc1';
+}
+
+export function castHint(cardId: string): string {
+  const card = resolveCard(cardId, []);
+  if (!card) return 'NO TARGET IN RANGE';
+  switch (card.effect.kind) {
+    case 'damage':
+      if (card.effect.shape === 'line') return 'NOT IN THE LINE OF FIRE';
+      if (card.effect.shape === 'cone') return 'OUTSIDE THE CLEAVE CONE';
+      if (card.effect.shape === 'arc1') return 'NO ADJACENT ENEMY';
+      return 'NO TARGET IN RANGE';
+    case 'sanctify': return 'OUT OF SANCTIFY RANGE';
+    case 'gravWell': return 'OUT OF GRAV-WELL RANGE';
+    case 'summonTurret': return 'INVALID TURRET PLACEMENT';
+    case 'summonCantor': return 'INVALID CANTOR PLACEMENT';
+    case 'pull': return 'NO ENEMY IN PULL RANGE';
+    case 'moveStep': return 'NO OPEN STEP PATH';
+    case 'choirCounterSong': return 'NO SCRAMBLE LOCK TO UNWIND';
+    default: return 'NO TARGET IN RANGE';
+  }
 }
