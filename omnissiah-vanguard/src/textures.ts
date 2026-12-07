@@ -75,3 +75,28 @@ export function shrineFloorTexture(): ArtImage | null {
 export function exitFloorTexture(): ArtImage | null {
   return exitFloor;
 }
+
+export function bossFloorTexture(): ArtImage | null {
+  return bossFloor;
+}
+
+export function wallFaceTexture(): ArtImage | null {
+  return wallFace;
+}
+
+export function wallTopTexture(): ArtImage | null {
+  return wallTop;
+}
+
+export function gateTexture(): ArtImage | null {
+  return gate;
+}
+
+export function voidBackdropTexture(): ArtImage | null {
+  return voidBackdrop;
+}
+
+export function decalTexture(kind: DecalKind): ArtImage | null {
+  return decals[kind];
+}
+
