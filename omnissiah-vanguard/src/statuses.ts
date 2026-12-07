@@ -116,3 +116,23 @@ export function consumeStatus(
   }
   return true;
 }
+
+export function decayStatus(
+  fighter: { statuses: StatusInstance[] },
+  id: StatusId,
+): boolean {
+  const instance = fighter.statuses.find((status) => status.id === id);
+  if (!instance) return false;
+  instance.stacks -= 1;
+  if (instance.stacks <= 0) {
+    fighter.statuses = fighter.statuses.filter((status) => status.id !== id);
+  }
+  return true;
+}
+
+export function tickStatuses(fighter: { statuses: StatusInstance[] }): void {
+  for (const status of fighter.statuses) {
+    if (status.duration > 0) status.duration -= 1;
+  }
+  fighter.statuses = fighter.statuses.filter((status) => status.duration !== 0);
+}
