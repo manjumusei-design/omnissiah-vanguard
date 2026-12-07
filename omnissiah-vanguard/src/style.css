@@ -2746,3 +2746,286 @@ body.no-motion .preview-card .art .seal {
   cursor: pointer;
 }
 
+#new-game button:hover {
+  background: var(--dark-crimson);
+}
+
+#tutorial-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#tutorial-confirm.hidden {
+  display:none;
+}
+
+#tutorial-confirm-box {
+  position: relative;
+  background: var(--void-dark);
+  border: 2px solid var(--brass);
+  padding: 24px 36px;
+  text-align: center;
+  max-width: 460px;
+}
+
+#tutorial-confirm-title {
+  margin: 0 0 10px;
+  letter-spacing: 2px;
+  font-weight: bold;
+  color: var(--brass);
+}
+
+#tutorial-confirm-note {
+  margin: 0 0 16px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ash-gray);
+}
+
+#tutorial-confirm-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+#tutorial-confirm button {
+  background: var(--deep-red);
+  color: var(--bone);
+  border: 1px solid var(--brass);
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+#tutorial-confirm button:hover {
+  background: var(--dark-crimson);
+}
+
+
+#charter {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#charter.hidden {
+  display: none;
+}
+
+#charter-box {
+  position: relative;
+  background: var(--void-dark);
+  border: 2px solid var(--brass);
+  padding: 24px 36px;
+  text-align: center;
+  max-width: 460px;
+}
+
+#charter-title {
+  margin: 0 0 10px;
+  letter-spacing: 2px;
+  font-weight: bold;
+  color: var(--brass);
+}
+
+#charter-body {
+  margin: 0 0 16px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ash-gray);
+}
+
+#charter-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+#charter button {
+  background: var(--deep-red);
+  color: var(--bone);
+  border: 1px solid var(--brass);
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+#charter button:hover {
+  background: var(--dark-crimson);
+}
+
+
+#options-replay-tutorial {
+  margin: 0 0 10px;
+}
+
+
+#tutorial-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 13;
+  display: flex;
+  
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(312px * var(--ui-scale));
+  pointer-events: none;
+  background: rgba(13, 11, 14, 0.45);
+}
+
+.tutorial-popup {
+  pointer-events: auto;
+  position: relative;
+  background: var(--void-dark);
+  border: 2px solid var(--brass);
+  box-shadow: 0 0 0 4px var(--near-black), 0 12px 32px rgba(0, 0, 0, 0.6);
+  padding: 18px 26px;
+  max-width: 520px;
+  max-height: 62vh;
+  overflow-y: auto;
+  text-align: center;
+  zoom: var(--ui-scale);
+  transition: opacity 0.2s ease-out;
+}
+
+.tutorial-popup-title {
+  margin: 0 0 10px;
+  letter-spacing: 2px;
+  font-weight: bold;
+  color: var(--brass);
+  font-size: 14px;
+}
+
+.tutorial-popup-paragraph {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--readout-ink);
+  text-align: left;
+}
+
+.tutorial-popup-continue {
+  min-height: max(30px, calc(30px / var(--ui-scale)));
+  background: var(--deep-red);
+  color: var(--bone);
+  border: 1px solid var(--brass);
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 6px 22px;
+  cursor: pointer;
+  margin-top: 4px;
+}
+
+.tutorial-popup-continue:hover {
+  background: var(--dark-crimson);
+}
+
+body.no-motion .tutorial-popup,
+body.no-motion .tutorial-popup-continue {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-popup,
+  .tutorial-popup-continue {
+    transition: none;
+  }
+}
+
+
+#overlay-box,
+#reward-box,
+#deck-viewer-box,
+#codex-box,
+#history-box,
+#sanctum-box,
+#shrine-box,
+#start-overlay-box,
+#options-box,
+#new-game-box,
+#tutorial-confirm-box,
+#charter-box {
+  background-color: var(--near-black);
+}
+
+
+
+#integrity {
+  order: -1;
+}
+
+#rail-west #integrity .bar {
+  width: 100%;
+  justify-content: center;
+  padding: 3px;
+}
+
+#rail-west #integrity .seg {
+  flex: 1 0 auto;
+  width: auto;
+  max-width: 9px;
+  height: 15px;
+}
+
+#rail-west #energy {
+  font-size: 10px;
+}
+
+#rail-east #hud-actions button:disabled {
+  opacity: 1;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--brass) 45%, transparent);
+  color: color-mix(in srgb, var(--bone) 40%, transparent);
+}
+
+#rail-east #end-turn {
+  font-size: max(11px, var(--text-min, 11px));
+  padding: 8px 10px;
+  letter-spacing: 2px;
+}
+
+#rail-east #threat-toggle {
+  font-size: 9px;
+  padding: 3px 6px;
+  letter-spacing: 1px;
+}
+
+#msg {
+  border-left: 3px solid var(--brass);
+  padding-left: 8px;
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+
+#rail-east #hud-actions button:hover:not(:disabled),
+#rail-east #rail-west button:hover {
+  box-shadow:
+    0 0 10px color-mix(in srgb, var(--brass) 45%, transparent),
+    inset 0 0 6px color-mix(in srgb, var(--brass) 22%, transparent);
+}
+
+
+#rail-east #hud-actions button,
+#rail-east #rail-west button {
+  background-image:
+    radial-gradient(circle at 4px 4px, var(--brass) 1.5px, transparent 2.2px),
+    radial-gradient(circle at calc(100% - 4px) 4px, var(--brass) 1.5px, transparent 2.2px),
+    radial-gradient(circle at 4px calc(100% - 4px), var(--brass) 1.5px, transparent 2.2px),
+    radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), var(--brass) 1.5px, transparent 2.2px),
+    linear-gradient(color-mix(in srgb, var(--near-black) 78%, var(--void-dark)), color-mix(in srgb, var(--near-black) 78%, var(--void-dark))),
+    url('/art/processed/hud-plate.png');
+  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, cover, cover;
+  background-position: 0 0, 0 0, 0 0, 0 0, center, center;
+}
