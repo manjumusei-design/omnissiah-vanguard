@@ -20,26 +20,18 @@ export function computeThreat(board: TileKind[][], enemies: GridPos[]): Set<stri
   return threat;
 }
 
-function addEnemyTreat(board: TileKind[][], enemy: GridPos, threat: Set<string>): void {
+function addEnemyThreat(board: TileKind[][], enemy: GridPos, threat: Set<string>): void {
   for (let dy = -CHEBYSHEV_RADIUS; dy <= CHEBYSHEV_RADIUS; dy++) {
-    for (let dx = -CHEBYSHEV_RADIUS; dx <= CHEBYSHEV_RADIUS; dy++) {
-      const x = enemy.x +dx;
+    for (let dx = -CHEBYSHEV_RADIUS; dx <= CHEBYSHEV_RADIUS; dx++) {
+      const x = enemy.x + dx;
       const y = enemy.y + dy;
       if (!isBlocked(board, x, y)) {
         threat.add(tileKey(x, y));
       }
     }
   }
-  for (const[dx, dy] of LINES) {
-    for (let i = 1; i <= LINE_REACH; i++) {
-      const x = enemy.x + dx * i;
-      const y = enemy.y + dy * i;
-      if (isBlocked(board, x, y)) break;
-      threat.add(tileKey(x, y));
-    }
-  }
   for (const [dx, dy] of LINES) {
-    for (let i =1; i <= LINE_REACH; i++) {
+    for (let i = 1; i <= LINE_REACH; i++) {
       const x = enemy.x + dx * i;
       const y = enemy.y + dy * i;
       if (isBlocked(board, x, y)) break;
