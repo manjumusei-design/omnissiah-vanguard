@@ -3029,3 +3029,69 @@ body.no-motion .tutorial-popup-continue {
   background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, cover, cover;
   background-position: 0 0, 0 0, 0 0, 0 0, center, center;
 }
+
+
+#turn-banner.player {
+  background-image:
+    linear-gradient(rgba(201, 183, 149, 0.88), rgba(183, 164, 128, 0.88)),
+    url('/art/processed/log-parchment.png');
+  background-size: cover;
+  background-position: center 30%;
+  border-color: var(--deep-red);
+  color: var(--deep-red);
+  text-shadow: none;
+}
+
+#log-title {
+  margin-top: 78px;
+  border-bottom: 1px solid color-mix(in srgb, var(--deep-red) 55%, transparent);
+  padding-bottom: 2px;
+}
+
+.card .blurb,
+.preview-card .blurb {
+  font-size: max(11px, var(--text-min, 11px));
+  line-height: 1.4;
+}
+
+.card .kind,
+.preview-card .kind {
+  letter-spacing: 1px;
+  color: var(--bone);
+}
+
+.card .upgradetag,
+.preview-card .upgradetag {
+  font-size: 9px;
+}
+
+.card .hpcost {
+  font-stretch: semi-expanded;
+}
+
+.card .name {
+  text-shadow: 0 0 6px color-mix(in srgb, var(--brass) 35%, transparent);
+}
+
+
+#rail-east #hud-actions #confirm,
+#rail-east #hud-actions #cancel,
+#rail-east #hud-actions #threat-toggle,
+#rail-east #hud-actions #end-turn {
+  position: relative;
+  padding-left: 18px;
+}
+
+#rail-east #confirm::before,
+#rail-east #cancel::before,
+#rail-east #threat-toggle::before,
+#rail-east #end-turn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: repeating-linear-gradient(45deg, var(--brass) 0 4px, var(--near-black) 4px 8px);
+  box-shadow: inset -1px 0 0 var(--near-black);
+}
