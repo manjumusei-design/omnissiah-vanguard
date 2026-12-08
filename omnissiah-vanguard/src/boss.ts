@@ -391,3 +391,44 @@ export function inversionTiles(state: CombatState): string[] {
   }
   return tiles;
 }
+
+export function congregationPlan(state: CombatState, core: Fighter, rng: () => number): CongregationPlan {
+  const coreDamage = ENEMY_TYPES['congregation-core'].attackDamage;
+  const attacks = pendingAttacks(state, coreDamage, coreDamage);
+  if (core.hp <= CONGREGATION_PHASE2_HP && core.cranzSung !== true) {
+    return { pattern: 'cranz', telegraphTiles: [], attacks, shiftTo: null, mutations: inversionTiles(state) };
+  }
+  const player = state.player.pos;
+  const dist = chebyshev(core.pos, player);
+  let pattern: CongregationPattern;
+  let telegraphTiles: string[] = [];
+  let shiftTo: GridPos | null = null;
+  if (dist <= 1) {
+    pattern = 'claw';
+    telegraphTiles = clawTiles(state.board, core.pos);
+  } else if (dist > CONGREGATION_APPROACH_DISTANCE) {
+    pattern = 'shift';
+    shiftTo = shiftStep(state, core);
+  } else {
+    pattern = 'sweep';
+    telegraphTiles = sweepTiles(
+      state.board,
+      player,
+      rng() < 0.5 ? 'row' : 'column',
+      core.cranzSung === true ? SENTINEL_SWEEP_WIDTH_2 : SENTINEL_SWEEP_WIDTH_1,
+    );
+  }
+  return { pattern, telegraphTiles, attacks, shiftTo, mutations: [] };
+}
+
+export function commanderSpoils(rolled: Reward[], ownedRelics: readonly string[], rng: () => number): Reward[] {
+  if (rolled.some((pick) => pick.kind === 'relic')) return rolled;
+  const unowned = Object.keys(RELICS).filter((id) => !ownedRelics.includes(id));
+  if (unowned.length === 0) return rolled;
+  const relic: Reward = { kind: 'relic', id: unowned[Math.floor(rng() * unowned.length)]! };
+  const cardIndex = rolled.map((pick) => pick.kind === 'card').lastIndexOf(true);
+  if (cardIndex === -1) return [relic, ...rolled];
+  const spoils = [...rolled];
+  spoils[cardIndex] = relic;
+  return spoils;
+}
