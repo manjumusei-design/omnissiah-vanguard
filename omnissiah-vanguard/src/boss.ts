@@ -304,3 +304,90 @@ export function shiftStep(state: CombatState, sentinel: Fighter): GridPos | null
   return best;
 }
 
+function commanderEscorts(state: CombatState, suit: Fighter): BossSummon[] {
+  if (suit.commanderReinforced === true) return [];
+  if (suit.hp * 2 > COMMANDER_MAX_HP) return [];
+  return summonTiles(
+    state,
+    suit.pos,
+    'gun-drone',
+    suit.variant === 'supreme' ? COMMANDER_VARIANT_ESCORTS : 1,
+  );
+}
+
+export function commanderPlan(state: CombatState, suit: Fighter): CommanderPlan {
+  const player = state.player.pos;
+  const dist = chebyshev(suit.pos, player);
+  let pattern: CommanderPattern;
+  let telegraphTiles: string[] = [];
+  let shiftTo: GridPos | null = null;
+  let plasmaStrike = false;
+  if (dist > COMMANDER_SHIFT_DISTANCE) {
+    pattern = 'shift';
+    shiftTo = shiftStep(state, suit);
+  } else if (dist >= COMMANDER_CROSS_DISTANCE) {
+    pattern = 'cross';
+    telegraphTiles = crossTiles(state.board, player);
+  } else if (suit.variant === 'supreme') {
+    const step = (suit.commanderVolleys ?? 0) % COMMANDER_VARIANT_VOLLEY_CYCLE;
+    if (step === 2) {
+      pattern = 'cross';
+      telegraphTiles = crossTiles(state.board, player);
+    } else if (step === 0) {
+      pattern = 'plasma';
+      plasmaStrike = true;
+    } else {
+      pattern = 'claw';
+      telegraphTiles = clawTiles(state.board, suit.pos);
+    }
+  } else if ((suit.commanderVolleys ?? 0) % 2 === 0) {
+    pattern = 'plasma';
+    plasmaStrike = true;
+  } else {
+    pattern = 'claw';
+    telegraphTiles = clawTiles(state.board, suit.pos);
+  }
+  return {
+    pattern,
+    telegraphTiles,
+    attacks: commanderAttacks(state),
+    shiftTo,
+    plasmaStrike,
+    escorts: commanderEscorts(state, suit),
+  };
+}
+
+export function drawEchoes(deck: readonly string[], rng: () => number): string[] {
+  const distinct = [...new Set (deck)];
+  const picked: string[] = [];
+  while (picked.length < ECHO_COUNT && distinct.length > 0) {
+    picked.push(distinct.splice(Math.floor(rng() * distinct.length), 1)[0]!);
+  }
+  return picked;
+}
+
+export function distortVerb(verb: string): EchoEffect {
+  const card = CARDS.find((candidate) => candidate.id === verb);
+  const effect = card?.effect;
+  if (effect) {
+    if (effect.kind === 'damage') {
+      return { kind: 'strike', shape: effect.shape, range: effect.range };
+    }
+    if (effect.kind === 'heal') return { kind: 'repair', amount: ECHO_CORE_REPAIR };
+    if (effect.kind === 'armor') return { kind: 'armor', amount: ECHO_SATELLITE_ARMOR };
+    if (effect.kind === 'scan' || effect.kind === 'veil') {
+      return { kind: 'veil', stacks: ECHO_VEIL_STACKS };
+    }
+    if (effect.kind === 'stance') return { kind: 'reface' };
+  }
+  return { kind: 'strike', shape: 'single', range: 0 };
+}
+
+export function inversionTiles(state: CombatState): string[] {
+  const tiles: string[] = [];
+  for (const key of state.sanctified) {
+    const [xs, ys] = key.split(',');
+    if (state.board[Number(ys)]?.[Number(xs)] === 'floor') tiles.push(key);
+  }
+  return tiles;
+}
