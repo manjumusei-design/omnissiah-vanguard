@@ -128,3 +128,79 @@ export function bossPlateMaxHp(boss: Fighter): number {
   if (boss.typeId === 'sentinel') return sentinelMaxHp(boss);
   return ENEMY_TYPES[boss.typeId as EnemyTypeId].maxHp;
 }
+
+export function bossPlan(state: CombatState, sentinel: Fighter, rng: () => number): BossPlan {
+  const repriseDamage = sentinel.reprise === true ? SENTINEL_REPRISE_DAMAGE_BONUS : 0;
+  const attacks = pendingAttacks(
+    state,
+    ENEMY_TYPES.sentinel.attackDamage + repriseDamage,
+    SENTINEL_SWEEP_DAMAGE + repriseDamage,
+  );
+  const repair = sentinelRepair(state, sentinel);
+  const phase2 = sentinel.hp <= SENTINEL_PHASE2_HP;
+  if (phase2 && sentinel.awakened !== true) {
+    return { pattern: 'rise', telegraphTiles: [], attacks, shiftTo: null, summons: [], mutations: [], repair };
+  }
+  const player = state.player.pos;
+  const dist = chebyshev(sentinel.pos, player);
+  let pattern: BossPattern;
+  let telegraphTiles: string[] = [];
+  let shiftTo: GridPos | null = null;
+  if (dist<= 1) {
+    pattern = 'claw';
+    telegraphTiles = clawTiles(state.board, sentinel.pos);
+  } else if (dist > SENTINEL_APPROACH_DISTANCE) {
+    pattern = 'shift';
+    shiftTo = shiftStep(state, sentinel);
+  } else {
+    pattern = 'sweep';
+    telegraphTiles = sweepTiles(
+      state.board,
+      player,
+      rng() < 0.5 ? 'row' : 'column',
+      phase2 || sentinel.variant === 'prime' ? SENTINEL_SWEEP_WIDTH_2 : SENTINEL_SWEEP_WIDTH_1,
+    );
+  }
+  const summonCadence = sentinel.variant === 'prime'
+    ? SENTINEL_VARIANT_SUMMON_EVERY
+    : SENTINEL_SUMMON_EVERY;
+  return {
+    pattern,
+    telegraphTiles,
+    attacks,
+    shiftTo,
+    summons: phase2 && state.turnCount % summonCadence === 0
+      ? summonTiles(state, sentinel.pos, 'scarab-half', 2)
+      : [],
+    mutations: phase2 && state.turnCount % SENTINEL_MUTATE_EVERY === 0
+      ? mutationTiles(state, rng)
+      : [],
+    repair,
+  };
+}
+
+function pendingAttacks(state: CombatState, meleeDamage: number, sweepDamage: number): BossAttack[] {
+  const pending = state.pendingTelegraph;
+  if (!pending || pending.owner === 'commander') return [];
+  if (pending.pattern !== 'sweep' && pending.pattern !== 'claw') return [];
+  if (!pending.tiles.includes(tileKey(state.player.pos.x, state.player.pos.y))) return [];
+  return [{
+    kind: pending.pattern,
+    tiles: [...pending.tiles],
+    damage: pending.pattern === 'claw' ? meleeDamage : sweepDamage,
+    hit: true,
+  }];
+}
+
+function commanderAttacks(state: CombatState): BossAttack[] {
+  const pending = state.pendingTelegraph;
+  if (!pending || pending.owner !== 'commander') return [];
+  if (pending.pattern !== 'cross' && pending.pattern !== 'claw') return [];
+  if (!pending.tiles.includes(tileKey(state.player.pos.x, state.player.pos.y))) return [];
+  return [{
+    kind: pending.pattern,
+    tiles: [...pending.tiles],
+    damage: pending.pattern === 'cross' ? COMMANDER_CROSS_DAMAGE : COMMANDER_CLAW_DAMAGE,
+    hit: true,
+  }];
+}
