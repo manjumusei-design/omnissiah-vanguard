@@ -1002,3 +1002,117 @@ export function renderUpgradeRows(
   }
 }
 
+export function renderUpgradePicker(
+  listHost: HTMLElement,
+  previewHost: HTMLElement,
+  actionsHost: HTMLElement,
+  state: UpgradePickerState,
+  handlers: UpgradePickerHandlers,
+  leaveLabel: string,
+): void {
+  const run = pickerRun(state);
+  renderUpgradeRows(
+    listHost,
+    state.deck,
+    run,
+    state.selectedId,
+    handlers.onSelect,
+    true,
+    state.fusing ? isFusedId: undefined,
+  );
+  renderPreviewMarkup(previewHost, state.fusing ? fusionPreviewMarkup(state) : upgradePreviewMarkup(state));
+  actionsHost.textContent = '';
+  const card = state.selectedId ? pickerResolvedCard(state.selectedId, state) : null;
+  if (state.fusing) {
+    pickerButton(actionsHost, 'SEAL THE UNIFICATION', 'confirm', true, handlers.onConfirm);
+    pickerButton(actionsHost, 'CHOOSE ANOTHER RITE', 'back', true, handlers.onBack);
+  } else if (state.kind === null) {
+    pickerButton(
+      actionsHost,
+      'SANCTIFY',
+      'kind-sanctify',
+      card !== null && upgradePreview(card, run, 'sanctify').allowed,
+      () => handlers.onKind('sanctify'),
+    );
+    pickerButton(
+      actionsHost,
+      'TUNE',
+      'kind-tune',
+      card !== null && upgradePreview(card, run, 'tune').allowed,
+      () => handlers.onKind('tune'),
+    );
+    if (handlers.onFuse) {
+      pickerButton(actionsHost, 'RITE OF UNIFICATION', 'kind-fuse', true, handlers.onFuse);
+    }
+  } else {
+    pickerButton(actionsHost, CONFIRM_LABELS[state.kind], 'confirm', true, handlers.onConfirm);
+    pickerButton(actionsHost, 'CHOOSE ANOTHER RITE', 'back', true, handlers.onBack);
+  }
+  pickerButton(actionsHost, leaveLabel, 'leave', true, handlers.onLeave);
+}
+
+export function showDeckViewer(show: boolean): void {
+  requireElement('deck-viewer').classList.toggle('hidden', !show);
+}
+
+export function renderPurgeList(
+  host: HTMLElement,
+  deck: string[],
+  run: Upgradable,
+  onRemove: (cardId: string) => void,
+  pendingPurge: string | null = null,
+): void {
+  host.textContent = '';
+  for (const entry of upgradeEntries(deck, run)) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'upgrade-entry' + (entry.id === pendingPurge ? ' purge-confirm' : '');
+    row.innerHTML =
+      `<span class="entry-name">${entry.name}${entry.count > 1 ? ` x${entry.count}` : ''}</span>` +
+      `<span class="entry-cost">${entry.id === pendingPurge ? 'CONFIRM' : 'REMOVE'}</span>` +
+      (entry.sanctified ? '<span class="upgradetag sanctified">SANCTIFIED</span>' : '') +
+      (entry.tuned ? '<span class="upgradetag tuned">TUNED</span>' : '');
+    row.addEventListener('click', () => onRemove(entry.id));
+    host.appendChild(row);
+  }
+}
+
+export interface CodexIndexRow {
+  id: string;
+  name: string;
+  unlocked: boolean;
+  selected: boolean;
+}
+
+export function renderCodexIndex(
+  host: HTMLElement,
+  rows: CodexIndexRow[],
+  onSelect: (id: string) => void,
+): void {
+  host.textContent = '';
+  for (const row of rows) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className =
+      'codex-entry' + (row.unlocked ? '' : ' locked') + (row.selected ? ' selected' : '');
+    el.textContent = row.unlocked ? row.name : 'UNRECLAIMED DATA';
+    el.addEventListener('click', () => onSelect(row.id));
+    host.appendChild(el);
+  }
+}
+
+export function renderGlossaryIndex(
+  host: HTMLElement,
+  selectedTerm: string | null,
+  onSelect: (term: string) => void,
+): void {
+  host.textContent = '';
+  for (const entry of [...GLOSSARY, ...DOCTRINE_DOCS]) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'codex-entry' + (entry.term === selectedTerm ? ' selected' : '');
+    el.textContent = entry.term;
+    el.addEventListener('click', () => onSelect(entry.term));
+    host.appendChild(el);
+  }
+}
