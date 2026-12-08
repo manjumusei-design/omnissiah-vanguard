@@ -1242,3 +1242,64 @@ export function scoreCrusadeLabel(breakdown: ScoreBreakdown): string {
   if (breakdown.crusade === null) return 'NO CRUSADE';
   return `${CRUSADES[breakdown.crusade].name} x ${breakdown.multiplier}`;
 }
+
+export function scoreBreakdownLabel(breakdown: ScoreBreakdown): string {
+  return `${breakdown.components.map(scorePartLabel).join(' · ')} · ${scoreCrusadeLabel(breakdown)}`;
+}
+
+export function setOverlayScore(breakdown: ScoreBreakdown, best: number): void {
+  requireElement('overlay-score').innerHTML =
+    `<span class="score">${scoreLabel(breakdown.total)}</span><span class="best">${bestLabel(best)}</span>`
+    + `<span class="score-breakdown">${scoreBreakdownLabel(breakdown)}</span>`;
+}
+
+export function clearOverlayScore(): void {
+  requireElement('overlay-score').textContent = '';
+}
+
+const tip = () => requireElement('card-tip');
+
+export interface Rect {
+  top: number;
+  bottom: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+export function tipPlacement(
+  card: Rect,
+  tip: Rect,
+  hud: Rect,
+  viewport: Rect,
+  minTop = 4,
+): { left: number; top: number } {
+  const left = Math.min(
+    Math.max(4, card.left + card.width / 2 - tip.width / 2),
+    viewport.width - tip.width - 4,
+  );
+  const above = card.top - tip.height - 8;
+  const overlapsHud = above + tip.height > hud.top && above < hud.bottom;
+  const top = overlapsHud ? hud.top - tip.height - 4 : above;
+  return { left, top: Math.max(minTop, top) };
+}
+
+function showTip(el: HTMLElement, info: TipInfo, minTop: number): void {
+  const tipEl = tip();
+  tipEl.innerHTML = tipMarkup(info);
+  tipEl.classList.remove('hidden');
+  const placement = tipPlacement(
+    el.getBoundingClientRect(),
+    tipEl.getBoundingClientRect(),
+    document.getElementById('top-unit')?.getBoundingClientRect() ?? { top: 0, bottom: 0, left: 0, width: 0, height: 0 },
+    { top: 0, bottom: window.innerHeight, left: 0, width: window.innerWidth, height: window.innerHeight },
+    minTop,
+  );
+  tipEl.style.left = `${placement.left}px`;
+  tipEl.style.top = `${placement.top}px`;
+}
+
+export function hideTip(): void {
+  tip().classList.add('hidden');
+}
+
