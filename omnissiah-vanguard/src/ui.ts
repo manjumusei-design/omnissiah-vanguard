@@ -1303,3 +1303,38 @@ export function hideTip(): void {
   tip().classList.add('hidden');
 }
 
+function attachTip(el: HTMLElement, info: TipInfo, minTop: () => number = () => 4): void {
+  el.addEventListener('pointerenter', () => showTip(el, info, minTop()));
+  el.addEventListener('pointerleave', hideTip);
+}
+
+function rewardTipMinTop(): number {
+  const title = document.getElementById('reward-title');
+  if(title === null) return 4;
+  return title.getBoundingClientRect().bottom + 6;
+}
+
+export const HOVER_INTENT_HINT = 'HOVER SHOWS ITS PLAN - THREAT OVERLAY PAINTS REACH';
+let hoverIntentHintSpent = false;
+
+export function hoverIntentHint(): string | null {
+  if (hoverIntentHintSpent) return null;
+  hoverIntentHint = true;
+  return HOVER_INTENT_HINT;
+}
+
+export function setRelics(relics: string[]): void {
+  const host = requireElement('relics');
+  host.textContent = '';
+  hideTip();
+  for (const id of relics) {
+    const relic = RELICS[id];
+    if (!relic) continue;
+    const chip = document.createElement('span');
+    chip.className = 'medallion relic-chip';
+    chip.setAttribute('aria-label', relic.name);
+    host.appendChild(chip);
+    attachTip(chip, relicTip(relic));
+  }
+}
+
