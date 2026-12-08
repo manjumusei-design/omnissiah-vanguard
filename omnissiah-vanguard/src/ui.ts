@@ -1116,3 +1116,129 @@ export function renderGlossaryIndex(
     host.appendChild(el);
   }
 }
+
+export function setGlossaryDetail(entry: GlossaryEntry): void {
+  const host = requireElement('codex-detail');
+  host.innerHTML = 
+    '<p class="codex-term">' + entry.term + '</p>' +
+    '<p class="codex-gloss">' + entry.text + '</p>';
+}
+
+export function renderTerrainIndex(
+  host: HTMLElement,
+  selectedId: string | null,
+  onSelect: (id: string) => void,
+): void {
+  host.textContent = '';
+  for (const entry of TERRAIN) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'codex-entry' + (entry.id === selectedId ? ' selected' : '');
+    el.textContent = entry.name;
+    el.addEventListener('click', () => onSelect(entry.id));
+    host.appendChild(el);
+  }
+}
+
+export function setTerrainDetail(entry: TerrainEntry): void {
+  const host = requireElement('codex-detail');
+  const portrait =
+    '<span class="codex-portrait-frame"><canvas id="terrain-portrait" width="240" height="240"></canvas></span>';
+  host.innerHTML =
+    portrait +
+    '<p class="codex-term">' + entry.name + '</p>' +
+    '<p class="codex-gloss">' + entry.text + '</p>';
+}
+
+export interface CodexDetail {
+  unlocked: boolean;
+  name: string;
+  threat: string;
+  stats: Array<[string, string]>;
+  mechanics: string[];
+  note: string | null;
+  phase2: string[] | null;
+  tactic: string | null;
+  lore: string[];
+}
+
+export function codexDetailHtml(detail: CodexDetail): string {
+  if (!detail.unlocked) {
+    return (
+      '<span class="codex-portrait-frame locked">' +
+      '<canvas id="codex-portrait" width="240" height="240"></canvas>' +
+      '<span class="codex-locked-glyph" aria-hidden="true">?</span></span>' +
+      '<p class="codex-locked">DESTROY ONE OF THESE MACHINES TO RECLAIM ITS DATA-SLATE</p>'
+    );
+  }
+  const portrait =
+    '<span class="codex-portrait-frame"><canvas id="codex-portrait" width="240" height="240"></canvas></span>';
+  return (
+    portrait +
+    `<p class="codex-name">${detail.name}</p>` +
+    `<p class="codex-threat">${detail.threat}</p>` +
+    '<span class="codex-stats">' +
+    detail.stats.map(([label, value]) =>
+      `<span class="codex-stat"><span>${label}</span><span>${value}</span></span>`).join('') +
+    '</span>' +
+    detail.mechanics.map((line) => `<p class="codex-mechanic">${line}</p>`).join('') +
+    (detail.note ? `<p class="codex-note">${detail.note}</p>` : '') +
+    (detail.phase2 !== null
+      ? detail.phase2.map((line) => `<p class="codex-mechanic phase2">${line}</p>`).join('')
+      : '') +
+    (detail.tactic !== null
+      ? `<p class="codex-tactic"><span>DIRECTIVE</span>${detail.tactic}</p>`
+      : '') +
+    detail.lore.map((text) => `<p class="codex-lore">${text}</p>`).join('')
+  );
+}
+
+export function setCodexDetail(detail: CodexDetail): void {
+  requireElement('codex-detail').innerHTML = codexDetailHtml(detail);
+}
+
+export function setOverlaySummary(summary: RunSummary): void {
+  const rows: Array<[string, string]> = [
+    ['FLOORS CLEARED', String(summary.floorsCleared)],
+    ['CHAMBERS CLEARED', String(summary.chambersCleared)],
+    ['KILLS', String(summary.kills)],
+    ['RELICS', String(summary.relics)],
+    ['CARDS IN DECK', String(summary.deckSize)],
+    ['INTEGRITY', String(summary.hp)],
+    ['TURNS', String(summary.turns)],
+  ];
+  requireElement('overlay-summary').innerHTML =
+    '<p class="summary-title">RUN RECORD</p>'
+    + rows
+      .map(([label, value]) => `<p class="summary-row"><span>${label}</span><span>${value}</span></p>`)
+      .join('');
+}
+
+export function setOverlayCoda(text: string): void {
+  const coda = requireElement('overlay-coda');
+  coda.textContent = text;
+  coda.classList.toggle('hidden', text === '');
+}
+
+function requireElement(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing #${id} element`);
+  return el;
+}
+
+export function scoreLabel(score: number): string {
+  return `DATA-CRANZ: ${score}`;
+}
+
+export function bestLabel(best: number): string {
+  return `BEST ${best}`;
+}
+
+export function scorePartLabel(part: ScoreComponent): string {
+  return `${part.label} ${part.count} x ${part.weight}`;
+}
+
+export function scoreCrusadeLabel(breakdown: ScoreBreakdown): string {
+  if (breakdown.crusade === null) return 'NO CRUSADE';
+  return `${CRUSADES[breakdown.crusade].name} x ${breakdown.multiplier}`;
+}
