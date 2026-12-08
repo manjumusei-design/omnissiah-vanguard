@@ -79,3 +79,54 @@ function popElement(): HTMLElement | null {
   return document.getElementById(POP_ID);
 }
 
+function placeGlossaryPop(el: HTMLElement, x: number, y: number): void {
+  el.style.left = '0px';
+  el.style.top = '0px';
+  const width = el.offsetWidth;
+  const height = el.offsetHeight;
+  const left = x + 14 + width > window.innerWidth - 4 ? Math.max(4, x - width - 14) : x + 14;
+  const top = y + 16 + height > window.innerHeight - 4 ? Math.max(4, y - height - 16) : y + 16;
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+
+export function showGlossaryPop(term: string | null, text: string, x: number, y: number): void {
+  const el = popElement();
+  if (!el) return;
+  el.innerHTML =
+    (term !== null ? `<span class="pop-term">${term}</span>` : '') +
+    `<p class="pop-text">${text}</p>`;
+  el.classList.remove('hidden');
+  placeGlossaryPop(el, x, y);
+}
+
+export function moveGlossaryPop(x: number, y: number): void {
+  const el = popElement();
+  if (el && !el.classList.contains('hidden')) placeGlossaryPop(el, x, y);
+}
+
+export function hideGlossaryPop(): void {
+  popElement()?.classList.add('hidden');
+}
+
+export function installGlossaryHover(): void {
+  document.addEventListener('mouseover', (ev) => {
+    if (!(ev.target instanceof Element)) return;
+    const keyword = ev.target.closest<HTMLElement>('.keyword');
+    if (keyword === null) return;
+    const term = keyword.dataset.term ?? '';
+    const text = glossaryFor(term);
+    if (text === undefined) return;
+    const rect = keyword.getBoundingClientRect();
+    showGlossaryPop(term, text, rect.left + rect.width / 2, rect.bottom);
+  });
+  document.addEventListener('mouseout', (ev) => {
+    if (!(ev.target instanceof Element)) return;
+    const keyword = ev.target.closest<HTMLElement>('.keyword');
+    if (keyword === null) return;
+    if (ev.relatedTarget instanceof Element && keyword.contains(ev.relatedTarget)) return;
+    hideGlossaryPop();
+  });
+  document.addEventListener('pointerdown', () => hideGlossaryPop());
+}
+
