@@ -204,3 +204,103 @@ function commanderAttacks(state: CombatState): BossAttack[] {
     hit: true,
   }];
 }
+
+export function crossTiles(board: TileKind[][], center: GridPos): string[] {
+  const tiles = new Set<string>();
+  for (let x = 0; x < board[0]!.length; x++) {
+    if (!isBlocked(board, x, center.y)) tiles.add(tileKey(x, center.y));
+  }
+  for (let y = 0; y < board.length; y++) {
+    if (!isBlocked(board, center.x, y)) tiles.add(tileKey(center.x, y));
+  }
+  return [...tiles];
+}
+
+export function sweepTiles(
+  board: TileKind[][],
+  center: GridPos,
+  axis: 'row' | 'column',
+  width: number,
+): string[] {
+  const back = Math.floor((width - 1) / 2);
+  const forth = width - 1 - back;
+  const tiles: string[] = [];
+  for (let i = -back; i <= forth; i++) {
+    const pos = axis === 'row'
+      ? { x: center.x + i, y: center.y }
+      : { x: center.x, y: center.y + i };
+    if (isBlocked(board, pos.x, pos.y)) continue;
+    tiles.push(tileKey(pos.x, pos.y));
+  }
+  return tiles;
+}
+
+export function clawTiles(board: TileKind[][], center: GridPos): string[] {
+  const tiles: string[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (!isBlocked(board, center.x + dx, center.y + dy)) {
+        tiles.push(tileKey(center.x + dx, center.y + dy));
+      }
+    }
+  }
+  return tiles;
+}
+
+function occupiedByOthers(state: CombatState, pos: GridPos, selfId: string): boolean {
+  return [state.player, ...state.enemies].some(
+    (f) => f.id !== selfId && f.hp > 0 && f.pos.x === pos.x && f.pos.y === pos.y,
+  ) || state.turrets.some((t) => t.pos.x === pos.x && t.pos.y === pos.y);
+}
+
+function summonTiles(state: CombatState, center: GridPos, typeId: EnemyTypeId, count: number): BossSummon[] {
+  const free: GridPos[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const tile = { x: center.x + dx, y: center.y + dy };
+      if (!isBlocked(state.board, tile.x, tile.y) && !occupiedByOthers(state, tile, '')) {
+        free.push(tile);
+      }
+    }
+  }
+  free.sort((a, b) => a.y - b.y || a.x - b.x);
+  return free.slice(0, count).map((pos) => ({ typeId, pos }));
+}
+
+function mutationTiles(state: CombatState, rng: () => number): string[] {
+  const occupied = new Set(
+    [state.player, ...state.enemies, ...state.turrets.map((t) => ({ pos: t.pos }))]
+      .map((f) => tileKey(f.pos.x, f.pos.y)),
+  );
+  const candidates: string[] = [];
+  for (let y = 0; y < state.board.length; y++) {
+    for (let x = 0; x < state.board[y]!.length; x++) {
+      const key = tileKey(x, y);
+      if (state.board[y]![x] === 'floor' && !occupied.has(key)) candidates.push(key);
+    }
+  }
+  const picked: string[] = [];
+  while (picked.length < 2 && candidates.length > 0) {
+    picked.push(candidates.splice(Math.floor(rng() * candidates.length), 1)[0]!);
+  }
+  return picked;
+}
+
+export function shiftStep(state: CombatState, sentinel: Fighter): GridPos | null {
+  const player = state.player.pos;
+  const dist = chebyshev(sentinel.pos, player);
+  let best: GridPos | null = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const q = { x: sentinel.pos.x + dx, y: sentinel.pos.y + dy };
+      if (isBlocked(state.board, q.x, q.y) || occupiedByOthers(state, q, sentinel.id)) continue;
+      if (chebyshev(q, player) >= dist) continue;
+      if (best === null || q.y < best.y || (q.y === best.y && q.x < best.x)) best = q;
+    }
+  }
+  return best;
+}
+
