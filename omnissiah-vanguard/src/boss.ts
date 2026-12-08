@@ -1,0 +1,86 @@
+import { isBlocked, type TileKind } from './board';
+import { chebyshev, type CombatState, type Fighter } from './combat';
+import { CARDS, type DamageShape } from './cards';
+import { ENEMY_TYPES, type EnemyTypeId } from './enemies';
+import type { GridPos } from './projection';
+import type { Reward } from './run';
+import { RELICS } from './relics';
+import { statusStacks } from './statuses';
+import { tileKey } from './threat';
+
+export const SENTINEL_PHASE2_HP = 30;
+export const SENTINEL_SWEEP_DAMAGE = 5;
+export const SENTINEL_SWEEP_WIDTH_1 = 3;
+export const SENTINEL_SWEEP_WIDTH_2 = 4;
+export const SENTINEL_APPROACH_DISTANCE = 4;
+export const SENTINEL_SUMMON_EVERY = 3;
+export const SENTINEL_MUTATE_EVERY = 2;
+export const LIVING_METAL_REPAIR = 2;
+export const SENTINEL_REPRISE_HP_BONUS = 0;
+export const SENTINEL_REPRISE_DAMAGE_BONUS = 1;
+
+export const COMMANDER_MAX_HP = 30;
+export const COMMANDER_CROSS_DAMAGE = 4;
+export const COMMANDER_CLAW_DAMAGE = 3;
+export const COMMANDER_CROSS_DISTANCE = 3;
+export const COMMANDER_SHIFT_DISTANCE = 6;
+export const COMMANDER_BONUS_PARTS = 10;
+
+export const CONGREGATION_PHASE2_HP = 35;
+export const CONGREGATION_APPROACH_DISTANCE = 4;
+export const ECHO_COUNT = 3;
+export const ECHO_DAMAGE = 2;
+export const ECHO_CORE_REPAIR = 2;
+export const ECHO_SATELLITE_ARMOR = 1;
+export const ECHO_VEIL_STACKS = 1;
+
+export const SENTINEL_VARIANT_SUMMON_EVERY = 2;
+export const COMMANDER_VARIANT_ESCORTS = 2;
+export const COMMANDER_VARIANT_VOLLEY_CYCLE = 3;
+export const BOSS_VARIANT_ROLL_PERCENT = 35;
+
+export type BossVariant = 'prime' | 'supreme' | 'deep';
+
+export const BOSS_VARIANT_NAMES: Record<BossVariant, string> = {
+  prime: 'SENTINEL PRIME',
+  supreme: 'CADRE SUPREME',
+  deep: 'DEEP CHOIR',
+};
+
+export function bossPlateName(variant: BossVariant | undefined, unitName: string): string {
+  return variant === undefined ? unitName : `${BOSS_VARIANT_NAMES[variant]} - ${unitName}`;
+}
+
+export function bossVariantRoll(key: string): boolean {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 100 < BOSS_VARIANT_ROLL_PERCENT;
+}
+
+export type BossPattern = 'sweep' | 'claw' | 'shift' | 'rise';
+export type CommanderPattern = 'cross' | 'claw' | 'plasma' | 'shift';
+
+export interface BossAttack {
+  kind: 'sweep' | 'claw' | 'cross';
+  tiles: string[];
+  damage: number;
+  hit: boolean;
+}
+
+export interface BossSummon {
+  typeId: EnemyTypeId;
+  pos: GridPos;
+}
+
+export interface BossPlan {
+  pattern: BossPattern;
+  telegraphTiles: string[];
+  attacks: BossAttack[];
+  shiftTo: GridPos | null;
+  summons: BossSummon[];
+  mutations: string[];
+  repair: number;
+}
