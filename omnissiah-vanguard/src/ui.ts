@@ -1415,3 +1415,61 @@ function attachCard(
       selectTap();
     }
   };
+
+  const onCancel = () => cleanup();
+
+  el.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    if (handlers.canBegin && !handlers.canBegin(slot, cardId)) return;
+    dragFromBlurb = pressHitsScrollableBlurb(ev.target);
+    ev.preventDefault();
+    hideTip();
+    try {
+      el.setPointerCapture(ev.pointerId);
+    } catch {
+    }
+    startX = ev.clientX;
+    startY = ev.clientY;
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onCancel);
+  });
+
+  el.addEventListener('click', (ev) => {
+    if (performance.now() - pointerGestureAt < CLICK_ECHO_MS) return;
+    if (handCardSlotOf(ev.target) !== slot) return;
+    selectTap();
+  });
+}
+
+export const UI_SCALE_REFERENCE = 1200;
+export const UI_SCALE_MIN = 0.25;
+export const MIN_BOARD_PX = 300;
+export const CHROME_HEIGHT_PX = 340;
+export const MIN_TEXT_PX = 10;
+
+let activeTextFloorPx = MIN_TEXT_PX;
+
+export function currentTextFloorPx(): number {
+  return activeTextFloorPx;
+}
+
+export function textFloorFor(scale: number): number {
+  return MIN_TEXT_PX / scale;
+}
+
+export function uiScaleFor(viewportWidth: number, viewportHeight = Number.POSITIVE_INFINITY): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return 1;
+  const widthScale = viewportWidth / UI_SCALE_REFERENCE;
+  const heightScale = Number.isFinite(viewportHeight) && viewportHeight > 0
+    ? (viewportHeight - MIN_BOARD_PX) / CHROME_HEIGHT_PX
+    : Number.POSITIVE_INFINITY;
+  return Math.max(UI_SCALE_MIN, Math.min(1, widthScale, heightScale));
+}
+
+export function applyUiScale(viewportWidth: number, viewportHeight = Number.POSITIVE_INFINITY): void {
+  const scale = uiScaleFor(viewportWidth, viewportHeight);
+  activeTextFloorPx = textFloorFor(scale);
+  document.documentElement.style.setProperty('--ui-scale', scale.toFixed(4));
+  document.documentElement.style.setProperty('--text-min', `${activeTextFloorPx.toFixed(2)}px`);
+}
