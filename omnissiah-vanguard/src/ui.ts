@@ -1338,3 +1338,80 @@ export function setRelics(relics: string[]): void {
   }
 }
 
+function pressHitsScrollableBlurb(target: EventTarget | null): boolean {
+  const blurb = target instanceof Element ? target.closest<HTMLElement>('.card .blurb') : null;
+  return blurb !== null && blurb.scrollHeight > blurb.clientHeight;
+}
+
+const CLICK_ECHO_MS = 250;
+
+function attachCard(
+  el: HTMLElement,
+  slot: number,
+  cardId: string,
+  canvas: HTMLCanvasElement,
+  handlers: HandHandlers,
+): void {
+  let ghost: HTMLElement | null = null;
+  let startX = 0;
+  let startY = 0;
+  let lifted = false;
+  let dragFromBlurb = false;
+  let pointerGestureAt = -1e9;
+
+  const selectTap = () => {
+    const isDoubleTap = registerTap(slot, cardId);
+    handlers.onSelect(slot, cardId);
+    if (isDoubleTap) {
+      handlers.onSelfCast(slot, cardId);
+    }
+  };
+
+  const placeGhost = (ev: PointerEvent) => {
+    if (!ghost) return;
+    ghost.style.left = `${ev.clientX + 10}px`;
+    ghost.style.top = `${ev.clientY + 10}px`;
+  };
+
+  const cleanup = () => {
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerup', onUp);
+    el.removeEventListener('pointercancel', onCancel);
+    if (lifted) {
+      el.classList.remove('lifted');
+      handlers.onLand(slot, cardId);
+    }
+    ghost?.remove();
+    ghost = null;
+    lifted = false;
+    dragFromBlurb = false;
+  };
+
+  const onMove = (ev: PointerEvent) => {
+    if (!lifted) {
+      if (dragFromBlurb) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD_PX) return;
+      lifted = true;
+      el.classList.add('lifted');
+      hideTip();
+      ghost = el.cloneNode(true) as HTMLElement;
+      ghost.className = 'card ghost';
+      document.body.appendChild(ghost);
+      handlers.onLift(slot, cardId);
+    }
+    placeGhost(ev);
+  };
+
+  const onUp = (ev: PointerEvent) => {
+    const wasLifted = lifted;
+    cleanup();
+    pointerGestureAt = performance.now();
+    if (wasLifted) {
+      if (document.elementFromPoint(ev.clientX, ev.clientY) === canvas) {
+        const rect = canvas.getBoundingClientRect();
+        handlers.onDrop(slot, cardId, ev.clientX - rect.left, ev.clientY - rect.top);
+      }
+    } else {
+      selectTap();
+    }
+  };
