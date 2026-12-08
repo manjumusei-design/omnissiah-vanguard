@@ -84,3 +84,47 @@ export interface BossPlan {
   mutations: string[];
   repair: number;
 }
+
+export interface CommanderPlan {
+  pattern: CommanderPattern;
+  telegraphTiles: string[];
+  attacks: BossAttack[];
+  shiftTo: GridPos | null;
+  plasmaStrike: boolean;
+  escorts: BossSummon[];
+}
+
+export type CongregationPattern = 'sweep' | 'claw' | 'shift' | 'cranz';
+
+export interface CongregationPlan {
+  pattern: CongregationPattern;
+  telegraphTiles: string[];
+  attacks: BossAttack[];
+  shiftTo: GridPos | null;
+  mutations: string[];
+}
+
+export type EchoEffect =
+  | { kind: 'strike'; shape: DamageShape; range: number }
+  | { kind: 'repair'; amount: number }
+  | { kind: 'armor'; amount: number }
+  | { kind: 'veil'; stacks: number }
+  | { kind: 'reface' };
+
+export function sentinelMaxHp(sentinel: Fighter): number {
+  return ENEMY_TYPES[sentinel.typeId as EnemyTypeId].maxHp
+    + (sentinel.reprise === true ? SENTINEL_REPRISE_HP_BONUS : 0);
+}
+
+export function sentinelRepair(state: CombatState, sentinel: Fighter): number {
+  if (sentinel.reprise !== true) return 0;
+  if (statusStacks(sentinel, 'entropic') > 0) return 0;
+  if (state.sanctified.includes(tileKey(sentinel.pos.x, sentinel.pos.y))) return 0;
+  return Math.min(LIVING_METAL_REPAIR, sentinelMaxHp(sentinel) - sentinel.hp);
+}
+
+export function bossPlateMaxHp(boss: Fighter): number {
+  if (boss.commander === true) return COMMANDER_MAX_HP;
+  if (boss.typeId === 'sentinel') return sentinelMaxHp(boss);
+  return ENEMY_TYPES[boss.typeId as EnemyTypeId].maxHp;
+}
