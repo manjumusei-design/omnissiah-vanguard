@@ -806,4 +806,3 @@ function snapshotSave(): SaveData {
   };
 }
 
-function persistSnapshot(data: SaveData = snap)
