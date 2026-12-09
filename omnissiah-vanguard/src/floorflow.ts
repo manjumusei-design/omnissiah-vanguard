@@ -1,4 +1,4 @@
-import type { BiomeId } from './encounters'
+import type { BiomeId } from './encounters';
 
 export const ACTS: readonly {
   name: string;
@@ -18,7 +18,7 @@ export function actOf(floorNumber: number): 1 | 2 | 3 {
   return 3;
 }
 
-const ACT_BIOMES: Record< 1 | 2 | 3, BiomeId> = {
+const ACT_BIOMES: Record<1 | 2 | 3, BiomeId> = {
   1: 'tomb',
   2: 'foundry',
   3: 'vault',
@@ -30,7 +30,7 @@ export function biomeFor(floorNumber: number): BiomeId {
 
 type DescentTarget = 'commander' | 'sentinel' | 'congregation' | 'next';
 
-export function resolveDescent(floorNumber: number): DescentTaRget {
+export function resolveDescent(floorNumber: number): DescentTarget {
   if (floorNumber === FINAL_FLOOR) return 'congregation';
   for (const act of ACTS) {
     if (act.floors[act.floors.length - 1] === floorNumber) return act.bossArena;
