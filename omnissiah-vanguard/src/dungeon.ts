@@ -807,8 +807,8 @@ export function generateTauArena(): DungeonFloor {
 export function tauArenaBossSpawn(floor: DungeonFloor): GridPos {
   const room = floor.rooms.find((r) => r.commander === true);
   if (!room) throw new Error('arena without a commander room');
-  return {...room.center };
-  }
+  return { ...room.center };
+}
 
 export function tauArenaEscortSpawn(floor: DungeonFloor): GridPos {
   const spawn = tauArenaBossSpawn(floor);
