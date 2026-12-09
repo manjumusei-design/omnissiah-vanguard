@@ -943,3 +943,64 @@ function makeExploreState(): CombatState {
   );
 }
 
+function startRoom(floor: DungeonFloor): Room {
+  const room = floor.rooms.find((r) => r.id === floor.startRoomId);
+  if (!room) throw new Error('floor without a start room');
+  return room;
+}
+
+function floorEntry(floor: DungeonFloor): GridPos {
+  return floor.entry ?? startRoom(floor).center;
+}
+
+function revealRingDelay(origin: GridPos, key: string): number {
+  const [x, y] = key.split(',').map(Number) as [number, number];
+  const ring = Math.min(MAX_REVEAL_RINGS, Math.max(Math.abs(x - origin.x), Math.abs(y - origin.y)));
+  return ring * REVEAL_RING_MS;
+}
+
+function stampExplored(key: string, delayMs: number, now: number): void {
+  if (game.explored.includes(key)) return;
+  game.explored.push(key);
+  if (!options.reducedMotion && delayMs > 0) game.revealed.set(key, now + delayMs);
+  invalidateTileLayer();
+}
+
+function reveal(pos: GridPos): void {
+  const now = performance.now();
+  for (const key of computeVisibility(game.floor, pos)) {
+    stampExplored(key, revealRingDelay(pos, key), now);
+  }
+}
+
+function roomTintKind(room: Room): TileTint['kind'] {
+  if (room.type === 'exit') return 'exit';
+  return game.usedShrines.includes(tileKey(room.center.x, room.center.y)) ? 'shrine-spent' : 'shrine';
+}
+
+function computeRoomTints(floor: DungeonFloor): TileTint[] {
+  const tints: TileTint[] = [];
+  for (const room of floor.rooms) {
+    if (room.type !== 'shrine' && room.type !== 'exit') continue;
+    const kind = roomTintKind(room);
+    for (let y = room.y; y < room.y + room.h; y++) {
+      for (let x = room.x; x < room.x + room.w; x++) {
+        tints.push({ key: tileKey(x, y), kind });
+      }
+    }
+  }
+  return tints;
+}
+
+function consoleInteractionTints(): TileTint[] {
+  if (game.mode !== 'explore' || !game.consoleIntel) return [];
+  const tints: TileTint[] = [];
+  for (let y = game.playerGrid.y - 1; y <= game.playerGrid.y + 1; y++) {
+    for (let x = game.playerGrid.x - 1; x <= game.playerGrid.x + 1; x++) {
+      if (game.floor.board[y]?.[x] === 'console') {
+        tints.push({ key: tileKey(x, y), kind: 'console' });
+      }
+    }
+  }
+  return tints;
+}
