@@ -1,4 +1,4 @@
-export type TileKind = 'floor' | 'wall' | 'hazard' | 'raised' | 'console' | 'shrine';
+export type TileKind = 'floor' | 'wall' | 'hazard' | 'console' | 'shrine' | 'vent' | 'datastack' | 'gate';
 
 export const BOARD_COLS = 13;
 export const BOARD_ROWS = 9;
@@ -11,14 +11,12 @@ const INTERIOR_WALLS: ReadonlyArray<readonly [number, number]> = [
 ];
 
 const SPECIALS: ReadonlyArray<readonly [TileKind, number, number]> = [
-  ['raised', 6, 1],
-  ['raised', 1, 7],
   ['hazard', 7, 5],
   ['console', 11, 3],
   ['shrine', 6, 7],
 ];
 
-export function makeDemoBoard(): TitleKind[][]{
+export function makeDemoBoard(): TileKind[][] {
   const board: TileKind[][] = [];
   for (let y = 0; y < BOARD_ROWS; y++) {
     const row: TileKind[] = [];
@@ -32,7 +30,7 @@ export function makeDemoBoard(): TitleKind[][]{
     board[y]![x] = 'wall';
   }
   for (const [kind, x, y] of SPECIALS) {
-    board[y] ! [x] = kind;
+    board[y]![x] = kind;
   }
   return board;
 }
@@ -40,5 +38,5 @@ export function makeDemoBoard(): TitleKind[][]{
 export function isBlocked(board: TileKind[][], x: number, y: number): boolean {
   const row = board[y];
   if (!row) return true;
-  return row[x] === undefined || row[x] === 'wall';
+  return row[x] === undefined || row[x] === 'wall' || row[x] === 'datastack' || row[x] === 'gate';
 }
