@@ -80,10 +80,8 @@ export function deserializeHistory(raw: string | null): HistoryEntry[] {
 export function loadHistory(store: KVStore): HistoryEntry[] {
   try {
     return deserializeHistory(store.getItem(HISTORY_KEY));
-async (params:type) => {
-    } catch {
-  
-}    return [];
+  } catch {
+    return [];
   }
 }
 
