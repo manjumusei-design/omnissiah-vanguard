@@ -1162,3 +1162,238 @@ function declineCrusadeOffer(): void {
   closeCrusadeOffer();
   persistSnapshot();
 }
+
+function reclaimClearedArena(): boolean {
+  if (game.floor.rooms.length !== 1) return false;
+  const room = game.floor.rooms[0]!;
+  if (room.cleared !== true) return false;
+  if (room.congregation === true) {
+    victory();
+    return true;
+  }
+  if (room.boss !== true && room.commander !== true) return false;
+  game.mode = 'reward';
+  refreshHud();
+  openCommanderRewards(room.commander === true ? 'commander' : 'sentinel');
+  return true;
+}
+
+function remountPendingReward(): boolean {
+  const pending = game.pendingReward;
+  if (pending === null) return false;
+  game.mode = 'reward';
+  refreshHud();
+  if (pending.context === 'commander' || pending.context === 'sentinel') {
+    openCommanderRewards(pending.context, pending);
+  } else {
+    openRewards(pending.context, pending);
+  }
+  return true;
+}
+
+function resumeIdentityLine(save: SaveData): string {
+  return `FLOOR ${save.floorNumber} - INTEGRITY ${save.playerHp}/${maxHpForRelics(save.run.relics)}`
+    + ` - DECK ${save.run.deck.length} - PARTS ${save.run.parts ?? 0} - FIGHTS WON ${save.run.fightsWon}`;
+}
+
+function resumeRun(saved: SaveData): void {
+  if (fightLive()) return;
+  restoreSavedRun(saved);
+  runAdopted = true;
+  appendRunLog(`THE MACHINE-SPIRIT REMEMBERS - ${resumeIdentityLine(saved)}`);
+  if (remountPendingReward()) return;
+  if (reclaimClearedArena()) return;
+  if (game.mode === 'sanctum') enterSanctum();
+  else say(`THE MACHINE-SPIRIT REMEMBERS - ${resumeIdentityLine(saved)}`);
+  offerFirstCrusade();
+}
+
+function restoreSavedRun(saved: SaveData): void {
+  runRecorded = false;
+  resetKillTally();
+  stateVersion++;
+  game = {
+    run: {
+      ...saved.run,
+      deck: [...saved.run.deck],
+      relics: [...saved.run.relics],
+      upgrades: { ...saved.run.upgrades },
+      killsByType: { ...saved.run.killsByType },
+      encounteredByType: { ...saved.run.encounteredByType },
+      sentinelPhase2Survived: saved.run.sentinelPhase2Survived === true,
+      parts: saved.run.parts ?? 0,
+      tuneSlotsBonus: saved.run.tuneSlotsBonus ?? 0,
+    },
+    floor: saved.floor,
+    floorNumber: saved.floorNumber,
+    playerGrid: { ...saved.playerGrid },
+    playerHp: saved.playerHp,
+    explored: [...saved.explored],
+    revealed: new Map(),
+    doorsOpen: true,
+    activeFight: null,
+    mode: saved.mode,
+    sanctumHealed: saved.sanctumHealed,
+    consoleIntel: saved.consoleIntel ?? true,
+    scanArmed: saved.scanArmed === true,
+    tauIncursionSeen: saved.tauIncursionSeen === true,
+    shrinePrimerSeen: saved.shrinePrimerSeen === true,
+    hazardPrimerSeen: saved.hazardPrimerSeen === true,
+    statusPrimerSeen: saved.statusPrimerSeen === true,
+    stancePrimerSeen: saved.stancePrimerSeen === true,
+    sanctumPrimerSeen: saved.sanctumPrimerSeen === true,
+    tauPrimerSeen: saved.tauPrimerSeen === true,
+    sanctumClaimed: saved.sanctumClaimed,
+    usedShrines: [...saved.usedShrines],
+    usedConclaves: [...saved.usedConclaves],
+    crusadeDeclined: saved.crusadeDeclined === true,
+    rngState: saved.rngState ?? 0,
+    pendingReward: saved.pendingReward ?? null,
+  };
+  demoFight = false;
+  doorGrates = [];
+  rejectedClicks = [];
+  descending = false;
+  floorTints = computeRoomTints(game.floor);
+  floorDecals = decalAt(game.floor);
+  invalidateTileLayer();
+  reveal(game.playerGrid);
+  explore = makeExploreState();
+  selectedSlot = null;
+  clearPending();
+  charterAcknowledged = true;
+  closeCrusadeOffer();
+  hideMenuOverlays();
+  presenter.reset(explore);
+  overlay.classList.add('hidden');
+  overlay.classList.remove('fading');
+  rewardPanel.classList.add('hidden');
+  sanctumPanel.classList.add('hidden');
+  shrinePanel.classList.add('hidden');
+  restartButton.textContent = 'BEGIN AGAIN';
+  overlaySummary.innerHTML = '';
+  clearOverlayScore();
+  refreshCombatChrome();
+  refreshHud();
+}
+
+let tutorialController: ReturnType<typeof createTutorialController> | null = null;
+let tutorialEventHandler: ((name: TutorialEventName) => void) | null = null;
+
+function emitTutorial(name: TutorialEventName): void {
+  tutorialEventHandler?.(name);
+}
+
+function tutorialTile(tile: string): TileKind {
+  switch (tile) {
+    case '#':
+    case 'm':
+      return 'wall';
+    case 'h': return 'hazard';
+    case 'c': return 'console';
+    case 's': return 'shrine';
+    default: return 'floor';
+  }
+}
+
+function tutorialFloor(): DungeonFloor {
+  const parsed = parseTutorialFloor();
+  const room: Room = {
+    id: 'tutorial-floor',
+    x: 1,
+    y: 1,
+    w: parsed.width - 2,
+    h: parsed.height - 2,
+    center: { x: Math.floor(parsed.width / 2), y: Math.floor(parsed.height / 2) },
+    type: 'start',
+  };
+  const board = parsed.tiles.map((row) => row.map(tutorialTile));
+  return {
+    board,
+    rooms: [room],
+    startRoomId: room.id,
+    gridW: parsed.width,
+    gridH: parsed.height,
+    entry: { ...parsed.priestStart },
+    terrain: deriveFloorTerrain(board),
+  };
+}
+
+function startTutorialRun(): void {
+  runRecorded = true;
+  hideMenuOverlays();
+  closeCrusadeOffer();
+  const parsed = parseTutorialFloor();
+  const floor = tutorialFloor();
+  const run: RunState = { ...createRun(), deck: [...TUTORIAL_DECK] };
+  game = {
+    run,
+    floor,
+    floorNumber: 1,
+    playerGrid: { ...parsed.priestStart },
+    playerHp: PLAYER_MAX_HP,
+    explored: [],
+    revealed: new Map(),
+    doorsOpen: false,
+    activeFight: null,
+    mode: 'explore',
+    sanctumHealed: false,
+    sanctumClaimed: false,
+    consoleIntel: true,
+    scanArmed: false,
+    tauIncursionSeen: false,
+    shrinePrimerSeen: false,
+    hazardPrimerSeen: false,
+    statusPrimerSeen: false,
+    stancePrimerSeen: false,
+    sanctumPrimerSeen: false,
+    tauPrimerSeen: false,
+    usedShrines: [],
+    usedConclaves: [],
+    crusadeDeclined: false,
+    rngState: (Math.random() * 0x100000000) >>> 0,
+    pendingReward: null,
+  };
+  demoFight = false;
+  doorGrates = [];
+  rejectedClicks = [];
+  descending = false;
+  explore = makeExploreState();
+  floorTints = computeRoomTints(floor);
+  floorDecals = decalAt(floor);
+  const deckOrderDraw = (): number => 0;
+  const fight = drawCards(
+    createCombat(
+      floor.board,
+      parsed.priestStart,
+      [{ typeId: 'warrior', pos: { x: parsed.warrior.x, y: parsed.warrior.y }, facing: 0 }],
+      run.deck,
+      run.relics,
+      game.playerHp,
+      run.upgrades,
+      run.fusedCards,
+      run.crusade,
+    ),
+    deckOrderDraw,
+  );
+  game.activeFight = fight;
+  aimAtNearestVisibleFoe(fight, fightVisibility(fight));
+  resetKillTally();
+  game.mode = 'combat';
+  selectedSlot = null;
+  clearPending();
+  revealFightRoom(floor.rooms[0]!);
+  invalidateTileLayer();
+  presenter.reset(fight);
+  overlay.classList.add('hidden');
+  overlay.classList.remove('fading');
+  rewardPanel.classList.add('hidden');
+  sanctumPanel.classList.add('hidden');
+  shrinePanel.classList.add('hidden');
+  restartButton.textContent = 'BEGIN AGAIN';
+  overlaySummary.innerHTML = '';
+  clearOverlayScore();
+  refreshCombatChrome();
+  refreshHud();
+  say('TRAINING FLOOR - THE OMNISSIAH OBSERVES');
+}
