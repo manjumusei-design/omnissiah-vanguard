@@ -667,3 +667,68 @@ function tileStatusLine(x: number, y: number): string | null {
   }
   return null;
 }
+
+let statusLineKey: string | null = null;
+let arrivalHold: GridPos | null = null;
+let bodyCombatClass = false;
+
+function refreshBodyCombatClass(): void {
+  const combat = game.mode !== 'explore' && game.mode !== 'sanctum';
+  if (combat === bodyCombatClass) return;
+  bodyCombatClass = combat;
+  document.body.classList.toggle('combat', combat);
+}
+
+function repairPreviewLine(): string | null {
+  if (game.mode !== 'combat' || hoverGrid === null) return null;
+  const vs = viewState();
+  if (vs.turn !== 'player') return null;
+  const sentinel = enemyAt(hoverGrid);
+  if (!sentinel || sentinel.typeId !== 'sentinel' || sentinel.reprise !== true) return null;
+  if (!fightVisibility(vs).has(tileKey(sentinel.pos.x, sentinel.pos.y))) return null;
+  const repair = sentinelRepair(vs, sentinel);
+  if (repair <= 0) return null;
+  return `Living metal: the Sentinel repairs ${repair} integrity as its next cycle begins.`;
+}
+
+function exploreMoveHint(): string {
+  if (game.mode !== 'explore' || pending !== null || descending) return '';
+  if (presenter.busy || blockingOverlayId() !== null) return '';
+  return EXPLORE_MOVE_HINT;
+}
+
+function refreshTileStatusLine(grid: GridPos): void {
+  if (messages.isFlashing()) return;
+  if (shrineDeadEndShowing()) return;
+  if (arrivalHold !== null && grid.x === arrivalHold.x && grid.y === arrivalHold.y) {
+    messages.setIdleHint(exploreMoveHint());
+    return;
+  }
+  arrivalHold = null;
+  const status = tileStatusLine(grid.x, grid.y) ?? repairPreviewLine() ?? armedHintLine();
+  const hint = status === null ? exploreMoveHint() : '';
+  const key = `${grid.x},${grid.y}:${status ?? 'n'}:${hint}`;
+  if (key === statusLineKey) return;
+  statusLineKey = key;
+  messages.setAmbient(status ?? '');
+  messages.setIdleHint(hint);
+}
+
+function hideMenuOverlays(): void {
+  startOverlay.classList.add('hidden');
+  newGameOverlay.classList.add('hidden');
+  charterOverlay.classList.add('hidden');
+  crusadeReview = null;
+  refreshCharterChrome();
+}
+
+function refreshCharterChrome(): void {
+  const charterUp = !charterOverlay.classList.contains('hidden')
+    || !startOverlay.classList.contains('hidden');
+  railEast.classList.toggle('hidden', charterUp);
+  topUnit.classList.toggle('hidden', charterUp);
+  handBar.classList.toggle('hidden', charterUp);
+  railLeft.inert = charterUp;
+  railEast.inert = charterUp;
+  newGameOverlay.inert = charterUp;
+}
