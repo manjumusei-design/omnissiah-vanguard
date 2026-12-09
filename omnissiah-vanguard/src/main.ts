@@ -806,3 +806,140 @@ function snapshotSave(): SaveData {
   };
 }
 
+function persistSnapshot(data: SaveData = snapshotSave()): void {
+  if (!writeSave(localStorage, data)) flashError('THE ARCHIVE REJECTS THE RECORD');
+}
+
+function persistSave(): void {
+  if (consumeImportSuppression()) return;
+  if (tutorialController !== null) return;
+  if (game === undefined) return;
+  if (!runAdopted && !charterAcknowledged) return;
+  if (game.mode !== 'explore' && game.mode !== 'sanctum' && game.mode !== 'reward') return;
+  persistSnapshot();
+}
+
+window.addEventListener('beforeunload', () => persistSave());
+
+function renderMessage(): void {
+  const text = rewardPanel.classList.contains('hidden') ? messages.current() : '';
+  if (text !== lastMessage) {
+    lastMessage = text;
+    setMessage(text);
+  }
+}
+
+function say(text: string): void {
+  messages.setBase(sentenceCase(text));
+}
+
+function flashError(text: string): void {
+  audio.play('rejectBuzz');
+  messages.flashError(text);
+}
+
+function viewState(): CombatState {
+  return game.activeFight ?? explore;
+}
+
+function replaceState(next: CombatState): void {
+  if (game.activeFight) game.activeFight = next;
+  else explore = next;
+  syncKillTally();
+  invalidateTileLayer();
+  stateVersion++;
+  refreshCombatChrome();
+}
+
+function threatShown(): boolean {
+  if (viewState().scannedTurns > 0) return true;
+  return (showThreat ?? false) || (tutorialController?.wantsThreatOverlay() ?? false);
+}
+
+function refreshThreatButton(): void {
+  threatButton.textContent = threatShown() ? 'THREAT: ON' : 'THREAT: OFF';
+}
+
+let enemyPhasePlaying = false;
+let playerActionPlaying = false;
+const turnStartDraws = new TurnStartDraws();
+const queuedEndTurn = new QueuedEndTurn();
+
+function bossActive(): boolean {
+  return game.floor.rooms.some((r) => r.boss === true);
+}
+
+function commanderArena(): boolean {
+  return game.floor.rooms.some((r) => r.commander === true && r.cleared !== true);
+}
+
+function congregationArena(): boolean {
+  return game.floor.rooms.some((r) => r.congregation === true && r.cleared !== true);
+}
+
+function setTauTurnBanner(label: CombatBannerLabel | null): void {
+  if (label !=="T'AU CYCLE") {
+    setTurnBanner(label);
+    return;
+  }
+  setTurnBanner('ENEMY TURN');
+  requireElement('turn-banner').textContent = "T'AU CYCLE";
+}
+
+function bossPlateView(): BossPlateView | null {
+  if (game.mode !== 'combat') return null;
+  const vs = viewState();
+  const boss = vs.enemies.find((e) => e.hp > 0
+    && (e.typeId === 'sentinel' || e.commander === true || e.typeId === 'congregation-core'));
+  if (!boss) return null;
+  const maxHp = bossPlateMaxHp(boss);
+  const phase = boss.typeId === 'sentinel'
+    ? (boss.hp <= SENTINEL_PHASE2_HP ? 'PHASE II' : 'PHASE I')
+    : null;
+  const repair = boss.typeId === 'sentinel' ? sentinelRepair(vs, boss) : 0;
+  return {
+    name: bossPlateName(boss.variant, fighterName(boss).toUpperCase()),
+    hp: boss.hp,
+    maxHp,
+    phase,
+    repair: repair > 0 ? repair : null,
+  };
+}
+
+function refreshCombatChrome(): void {
+  const vs = viewState();
+  const boss = vs.enemies.some((e) => e.typeId === 'sentinel' && e.hp > 0);
+  const commander = vs.enemies.some((e) => e.commander === true && e.hp > 0);
+  setTauTurnBanner(combatBannerLabel(game.mode === 'combat', vs.turn, boss, commander, enemyPhasePlaying));
+  setObjective(
+    tutorialController !== null
+      ? TUTORIAL_OBJECTIVE
+      : congregationArena()
+        ? CONGREGATION_OBJECTIVE
+        : commanderArena()
+          ? COMMANDER_OBJECTIVE
+          : objectiveText(unclearedCombatChambers(), bossActive()),
+  );
+  setStanceChip(vs.stance);
+  setOverwatchChip(vs.overwatchArmed);
+  setChargeReadout(vs.pendingCharges.length);
+  setPileReadout(game.mode === 'combat'
+    ? { draw: vs.deck.length, discard: vs.discard.length }
+    : null);
+  setBossPlate(bossPlateView());
+}
+
+function makeExploreState(): CombatState {
+  return createCombat(
+    game.floor.board,
+    game.playerGrid,
+    [],
+    game.run.deck,
+    game.run.relics,
+    game.playerHp,
+    game.run.upgrades,
+    game.run.fusedCards,
+    game.run.crusade,
+  );
+}
+
