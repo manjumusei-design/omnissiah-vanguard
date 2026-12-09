@@ -319,7 +319,7 @@ function cardArtMarkup(card: CardDef): string {
   return `<span class="art pending${parents ? ' fused' : ''}"><i class="cog" aria-hidden="true"></i>${img}${seal}</span>`;
 }
 
-const artWatched = newWeakSet<HTMLElement>();
+const artWatched = new WeakSet<HTMLElement>();
 
 function watchCardArt(host: HTMLElement): void {
   if (artWatched.has(host)) return;
@@ -453,7 +453,7 @@ interface TipInfo {
 }
 
 function cardTip(card: CardDef, kindLabel: string, doctrineTag: string | null, upgrade: UpgradedCardView | null, combo = false, price: number | null = null): TipInfo {
-  const cost = price ?   comboCost(upgrade ? upgrade.cost : card.cost, combo);
+  const cost = price ?? comboCost(upgrade ? upgrade.cost : card.cost, combo);
   const tags = [
     upgrade?.sanctified ? 'SANCTIFIED' : null,
     upgrade?.tuned ? 'TUNED' : null,
@@ -461,7 +461,7 @@ function cardTip(card: CardDef, kindLabel: string, doctrineTag: string | null, u
     doctrineTag,
   ].filter((tag) => tag !== null);
   return {
-    name: card.name,  
+    name: card.name,
     cost: `${cost}${card.hpCost ? ` +${card.hpCost} HP` : ''}`,
     kind: tags.length > 0 ? `${kindLabel} - ${tags.join(' - ')}` : kindLabel,
     blurb: upgrade?.bonusLabel ? `${card.blurb} (${upgrade.bonusLabel.toLowerCase()})` : card.blurb,
@@ -706,8 +706,8 @@ export function synergyPayoff(id: DoctrineId): string {
 export const DECK_SYNERGY_RULE =
   'Four cards of one seal kindle its synergy; the spoils favor the dominant seal, drawing its aligned rites at 0.6 weight and every other rite at 0.4.';
 
-  export function synergyBlock(synergies: DoctrineId[]): string {
-    if (synergies.length === 0) return '';
+export function synergyBlock(synergies: DoctrineId[]): string {
+  if (synergies.length === 0) return '';
   return (
     '<p class="deck-kind">ACTIVE SYNERGIES</p>' +
     synergies
@@ -863,7 +863,7 @@ function compactCardMarkup(card: CardDef, cost: number): string {
     `</span>` +
     `<p class="preview-blurb">${wrapKeywords(card.blurb)}</p>` +
     `</div>`
-  )
+  );
 }
 
 export function previewCardMarkup(
@@ -1001,7 +1001,7 @@ export function renderUpgradeRows(
     host.appendChild(row);
   }
 }
-
+//here
 export function renderUpgradePicker(
   listHost: HTMLElement,
   previewHost: HTMLElement,
@@ -1018,7 +1018,7 @@ export function renderUpgradePicker(
     state.selectedId,
     handlers.onSelect,
     true,
-    state.fusing ? isFusedId: undefined,
+    state.fusing ? isFusedId : undefined,
   );
   renderPreviewMarkup(previewHost, state.fusing ? fusionPreviewMarkup(state) : upgradePreviewMarkup(state));
   actionsHost.textContent = '';
@@ -1119,7 +1119,7 @@ export function renderGlossaryIndex(
 
 export function setGlossaryDetail(entry: GlossaryEntry): void {
   const host = requireElement('codex-detail');
-  host.innerHTML = 
+  host.innerHTML =
     '<p class="codex-term">' + entry.term + '</p>' +
     '<p class="codex-gloss">' + entry.text + '</p>';
 }
@@ -1310,7 +1310,7 @@ function attachTip(el: HTMLElement, info: TipInfo, minTop: () => number = () => 
 
 function rewardTipMinTop(): number {
   const title = document.getElementById('reward-title');
-  if(title === null) return 4;
+  if (title === null) return 4;
   return title.getBoundingClientRect().bottom + 6;
 }
 
@@ -1319,7 +1319,7 @@ let hoverIntentHintSpent = false;
 
 export function hoverIntentHint(): string | null {
   if (hoverIntentHintSpent) return null;
-  hoverIntentHint = true;
+  hoverIntentHintSpent = true;
   return HOVER_INTENT_HINT;
 }
 
