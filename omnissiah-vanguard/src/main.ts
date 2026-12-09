@@ -1081,3 +1081,84 @@ function showCharter(title: string, body: string): void {
   charterOverlay.classList.remove('hidden');
   refreshCharterChrome();
 }
+
+function showCrusadeOffer(): void {
+  if (crusadeOffer === null) return;
+  if (game.mode === 'combat' || game.activeFight !== null) return;
+  const crusade = CRUSADES[crusadeOffer];
+  charterTitle.textContent = `CRUSADE OFFER - ${crusade.name}`;
+  charterBody.style.whiteSpace = 'pre-line';
+  const disclosure = crusade.id === 'bare-augmetics' ? [BARE_AUGMETICS_SANCTUM_DISCLOSURE] : [];
+  charterBody.textContent = [...crusade.drawback, ...disclosure, ...crusade.payoff].join('\n');
+  charterAccept.textContent = 'ACCEPT THE CRUSADE';
+  charterAccept.after(crusadeDecline);
+  crusadeOfferPending = false;
+  charterOverlay.classList.remove('hidden');
+  crusadeOfferedAt = performance.now();
+  refreshCharterChrome();
+}
+
+function closeCrusadeOffer(): void {
+  crusadeOffer = null;
+  crusadeOfferPending = false;
+  charterAccept.textContent = CHARTER_ACCEPT_LABEL;
+  charterBody.style.whiteSpace = '';
+  charterBody.textContent = '';
+  crusadeDecline.remove();
+  charterOverlay.classList.add('hidden');
+  refreshCharterChrome();
+}
+
+function offerFirstCrusade(): void {
+  if (game.run.crusade !== null || game.run.fightsWon !== 1 || game.crusadeDeclined) return;
+  if (crusadeOffer !== null || crusadeOfferPending) return;
+  crusadeOffer = drawCrusade(Math.random);
+  crusadeOfferPending = false;
+  showCrusadeOffer();
+}
+
+function openCrusadeReview(): void {
+  if (crusadeReview !== null) return;
+  if (game.run.crusade === null) return;
+  if (crusadeOffer !== null || crusadeOfferPending) return;
+  if (!charterOverlay.classList.contains('hidden')) return;
+  if (!startOverlay.classList.contains('hidden')) return;
+  crusadeReview = game.run.crusade;
+  const crusade = CRUSADES[crusadeReview];
+  charterTitle.textContent = `SWORN CRUSADE - ${crusade.name}`;
+  charterBody.style.whiteSpace = 'pre-line';
+  charterBody.textContent = [...crusade.drawback, ...crusade.payoff].join('\n');
+  charterAccept.textContent = 'CLOSE';
+  charterOverlay.classList.remove('hidden');
+  refreshCharterChrome();
+}
+
+function closeCrusadeReview(): void {
+  if (crusadeReview === null) return;
+  crusadeReview = null;
+  charterAccept.textContent = CHARTER_ACCEPT_LABEL;
+  charterBody.style.whiteSpace = '';
+  charterBody.textContent = '';
+  charterOverlay.classList.add('hidden');
+  refreshCharterChrome();
+}
+
+function acceptCrusadeOffer(): void {
+  if (performance.now() - crusadeOfferedAt < PANEL_INPUT_GRACE_MS) return;
+  const id = crusadeOffer;
+  if (id === null) return;
+  closeCrusadeOffer();
+  game.run = acceptCrusade(game.run, id);
+  game.playerHp = Math.min(game.playerHp, startingIntegrity(id, PLAYER_MAX_HP));
+  explore = makeExploreState();
+  appendRunLog(`CRUSADE - ${CRUSADES[id].name}`);
+  refreshHud();
+  persistSnapshot();
+  say('The crusade is sworn. The Omnissiah counts the cost.');
+}
+
+function declineCrusadeOffer(): void {
+  game.crusadeDeclined = true;
+  closeCrusadeOffer();
+  persistSnapshot();
+}
