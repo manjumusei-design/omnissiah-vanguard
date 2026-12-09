@@ -767,3 +767,43 @@ function refreshOptionsControl(): void {
   reducedMotionBox.checked = options.reducedMotion;
   colorblindBox.checked = options.colorblindThreat;
 }
+
+function setOptions(next: Options): void {
+  options = next;
+  saveOptions(localStorage, options);
+  applyOptions();
+  audio.setMasterVolume(options.masterVolume / 100);
+  audio.play('uiTick');
+  refreshOptionsControl();
+}
+
+function snapshotSave(): SaveData {
+  return {
+    version: SAVE_VERSION,
+    consoleIntel: game.consoleIntel,
+    scanArmed: game.scanArmed,
+    tauIncursionSeen: game.tauIncursionSeen,
+    shrinePrimerSeen: game.shrinePrimerSeen,
+    hazardPrimerSeen: game.hazardPrimerSeen,
+    statusPrimerSeen: game.statusPrimerSeen,
+    stancePrimerSeen: game.stancePrimerSeen,
+    sanctumPrimerSeen: game.sanctumPrimerSeen,
+    tauPrimerSeen: game.tauPrimerSeen,
+    crusadeDeclined: game.crusadeDeclined,
+    rngState: game.rngState,
+    run: game.run,
+    floorNumber: game.floorNumber,
+    floor: game.floor,
+    playerGrid: { ...game.playerGrid },
+    playerHp: game.playerHp,
+    explored: [...game.explored],
+    sanctumHealed: game.sanctumHealed,
+    sanctumClaimed: game.sanctumClaimed,
+    usedShrines: [...game.usedShrines],
+    usedConclaves: [...game.usedConclaves],
+    ...(game.pendingReward ? { pendingReward: game.pendingReward } : {}),
+    mode: (game.mode === 'reward' ? 'explore' : game.mode) as SavableMode,
+  };
+}
+
+function persistSnapshot(data: SaveData = snap)
