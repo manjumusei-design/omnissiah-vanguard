@@ -1004,3 +1004,80 @@ function consoleInteractionTints(): TileTint[] {
   }
   return tints;
 }
+
+function newRun(): void {
+  runRecorded = false;
+  pendingResume = null;
+  closeCrusadeOffer();
+  document.getElementById('log-entries')?.replaceChildren();
+  const run = createRun();
+  const floor = generateFloor(1, Math.random, biomeFor(1));
+  const first = createCombat(floor.board, floorEntry(floor), [], run.deck, run.relics, undefined, run.upgrades, run.fusedCards, run.crusade);
+  game = {
+    run,
+    floor,
+    floorNumber: 1,
+    playerGrid: { ...floorEntry(floor) },
+    playerHp: first.player.hp,
+    explored: [],
+    revealed: new Map(),
+    doorsOpen: true,
+    activeFight: null,
+    mode: 'explore',
+    sanctumHealed: false,
+    consoleIntel: true,
+    scanArmed: false,
+    tauIncursionSeen: false,
+    shrinePrimerSeen: false,
+    hazardPrimerSeen: false,
+    statusPrimerSeen: false,
+    stancePrimerSeen: false,
+    sanctumPrimerSeen: false,
+    tauPrimerSeen: false,
+    sanctumClaimed: false,
+    usedShrines: [],
+    usedConclaves: [],
+    crusadeDeclined: false,
+    rngState: (Math.random() * 0x100000000) >>> 0,
+    pendingReward: null,
+  };
+  demoFight = false;
+  doorGrates = [];
+  rejectedClicks = [];
+  descending = false;
+  explore = first;
+  floorTints = computeRoomTints(floor);
+  floorDecals = decalAt(floor);
+  invalidateTileLayer();
+  reveal(game.playerGrid);
+  selectedSlot = null;
+  clearPending();
+  presenter.reset(explore);
+  overlay.classList.add('hidden');
+  overlay.classList.remove('fading');
+  rewardPanel.classList.add('hidden');
+  sanctumPanel.classList.add('hidden');
+  shrinePanel.classList.add('hidden');
+  hideMenuOverlays();
+  restartButton.textContent = 'BEGIN AGAIN';
+  overlaySummary.innerHTML = '';
+  clearOverlayScore();
+  refreshCombatChrome();
+  refreshHud();
+  logFloorEntry();
+  const deployment = deploymentNarrative(false);
+  if (deployment.charter) showCharter(CHARTER_TITLE, CHARTER_BODY);
+  arrivalHold = { ...game.playerGrid };
+  if (deployment.greeting) say(deployment.greeting);
+}
+
+function showCharter(title: string, body: string): void {
+  if (charterAcknowledged) return;
+  if (pendingRresume !== null) return;
+  if (!startOverlay.classList.contains('hidden))')) return;
+  if (game.mode === 'combat' || game.activeFight !== null) return;
+  charterTitle.textContent = title;
+  charterBody.textContent = body;
+  charterOverlay.classList.remove('hidden');
+  refreshCharterChrome();
+}
