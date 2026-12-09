@@ -218,6 +218,7 @@ import {
   type UpgradeKind,
 } from './upgrades';
 import { makeDemoUnits, type Facing } from './units';
+import { TurnBannerLabel } from './ui';
 import {
   comboCost,
   flashEnergy,
@@ -1685,3 +1686,1163 @@ function confirmPending(): void {
   }
   cast(action.cardId, action.targetUnitId, action.targetTile, action.extraTile ?? null, action.extraUnitId ?? null);
 }
+
+function showOverlay(text: string, coda: string = ''): void {
+  hideMenuOverlays();
+  overlayText.textContent = text;
+  setOverlayCoda(coda);
+  setOverlaySummary(runSummary(game.run, game.playerHp));
+  overlay.classList.remove('hidden');
+}
+
+function afterAction(): void {
+  refreshHud();
+  const vs = viewState();
+  if (vs.player.hp <= 0) loseRun();
+  else if (vs.turn === 'won') winFight();
+  else if (vs.turn === 'lost') loseRun();
+}
+
+function afterMove(): void {
+  const vs = viewState();
+  presenter.snapFacing(vs.player.facing);
+  emitTutorial('walk');
+  if (game.floor.board[vs.player.pos.y]?.[vs.player.pos.x] === 'console') touchConsole();
+  afterAction();
+}
+
+function persistCodex(): void {
+  codexData = mergeCodex(
+    codexData,
+    game.run.killsByType,
+    game.run.sentinelPhase2Survived,
+    game.run.encounteredByType,
+  );
+  saveCodex(localStorage, codexData);
+}
+
+let talliedKills = 0;
+let talliedKillsByType: Partial<Record<EnemyTypeId, number>> = {};
+
+function resetKillTally(): void {
+  talliedKills = 0;
+  talliedKillsByType = {};
+}
+
+function syncKillTally(): void {
+  const vs = viewState();
+  if (vs.kills < talliedKills) {
+    talliedKills = 0;
+    talliedKillsByType = {};
+  }
+  const killsDelta = vs.kills - talliedKills;
+  const byTypeDelta: Partial<Record<EnemyTypeId, number>> = {};
+  for (const [typeId, count] of Object.entries(vs.killsByType)) {
+    const delta = (count ?? 0) - (talliedKillsByType[typeId as EnemyTypeId] ?? 0);
+    if (delta > 0) byTypeDelta[typeId as EnemyTypeId] = delta;
+  }
+  if (killsDelta === 0 && Object.keys(byTypeDelta).length === 0) return;
+  const crusadeParts = crusadePartsPerKill(game.run.crusade) * killsDelta;
+  game.run = {
+    ...game.run,
+    kills: game.run.kills + killsDelta,
+    killsByType: addKillsByType(game.run.killsByType, byTypeDelta),
+    parts: game.run.parts + crusadeParts,
+  };
+  if (crusadeParts > 0) {
+    appendRunLog(`CRUSADE - +${crusadeParts} PARTS`);
+    refreshPartsHud();
+  }
+  talliedKills = vs.kills;
+  talliedKillsByType = { ...vs.killsByType };
+  persistCodex();
+}
+
+function recordFightTally(): void {
+  syncKillTally();
+  const vs = viewState();
+  game.run = { ...game.run, turns: game.run.turns + vs.turnCount };
+}
+
+function congregationCoreDown(): boolean {
+  return !viewState().enemies.some((e) => e.typeId === 'congregation-core' && e.hp > 0);
+}
+
+function writeExploreSnapshot(): void {
+  persistSnapshot({ ...snapshotSave(), mode: 'explore' });
+}
+
+function winFight(): void {
+  if (tutorialController !== null) {
+    startTutorialRun();
+    return;
+  }
+  if (game.mode === 'won' || game.mode === 'lost') return;
+  game.playerHp = viewState().player.hp;
+  recordFightTally();
+  game.run = { ...game.run, chambersCleared: game.run.chambersCleared + 1 };
+  const room = roomAt(game.floor, game.playerGrid);
+  if (room) room.cleared = true;
+  if (room?.congregation === true && congregationCoreDown()) {
+    victory();
+    return;
+  }
+  if (room?.boss === true || room?.commander === true) {
+    game.run = recordWin(game.run);
+    game.run = addParts(game.run, COMMANDER_BONUS_PARTS);
+    const bossTithe = crusadeBossParts(game.run.crusade);
+    if (bossTithe > 0) {
+      game.run = addParts(game.run, bossTithe);
+      appendRunLog(`CRUSADE - +${bossTithe} PARTS`);
+    }
+    refreshPartsHud();
+    writeExploreSnapshot();
+    game.mode = 'reward';
+    refreshHud();
+    openCommanderRewards(room?.commander === true ? 'commander' : 'sentinel');
+    return;
+  }
+  game.run = recordWin(game.run);
+  writeExploreSnapshot();
+  game.mode = 'reward';
+  refreshHud();
+  openRewards('fight');
+}
+
+let rewardLeave: (() => void) | null = null;
+
+function applyBionicPlates(): void {
+  game.playerHp = Math.min(maxHpForRelics(game.run.relics), game.playerHp + BIONIC_PLATES_HEAL);
+  if (game.activeFight === null) explore = makeExploreState();
+}
+
+function mountStancePrimer(rolled: Reward[]): void {
+  if (game.stancePrimerSeen) return;
+  if (!rolled.some((pick) => pick.kind === 'card' && cardDef(pick.id).kind === 'Stance')) return;
+  game.stancePrimerSeen = true;
+  appendRunLog(MECHANIC_PRIMERS.stance);
+}
+
+const COMMANDER_SPOILS_TITLES: Record<Exclude<PendingRewardContext, 'fight' | 'conclave'>, string> = {
+  commander: COMMANDER_REWARD_TITLE,
+  sentinel: SENTINEL_REWARD_TITLE,
+};
+
+function rewardChoices(picks: Reward[]): RewardChoice[] {
+  return picks.map((pick) =>
+    pick.kind === 'relic'
+      ? { kind: 'relic' as const, relic: RELICS[pick.id]! }
+      : { kind: 'card' as const, card: cardDef(pick.id), doctrine: DOCTRINES[pick.id] ?? null },
+  );
+}
+
+function potentiaCoilLine(): string {
+  return `The potentia coil binds - the hull caps at ${maxHpForRelics(game.run.relics)} integrity`;
+}
+
+function openCommanderRewards(
+  context: Exclude<PendingRewardContext, 'fight' | 'conclave'>,
+  pending?: PendingRewardData,
+): void {
+  messages.setBase('');
+  messages.clearOverride();
+  setDeckLabel(game.run.deck.length, DECK_CAP);
+  rewardTitle.textContent = COMMANDER_SPOILS_TITLES[context];
+  const floorHasVent = game.floor.board.some((row) => row.includes('vent'));
+  const rolled = pending
+    ? pending.cards
+    : commanderSpoils(
+      rollRewards(
+        game.run.fightsWon,
+        game.run.relics,
+        game.run.deck,
+        Math.random,
+        game.floorNumber,
+        { crusade: game.run.crusade, floorHasVent },
+      ),
+      game.run.relics,
+      Math.random,
+    );
+  mountStancePrimer(rolled);
+  const leave = (): void => {
+    rewardLeave = null;
+    descending = true;
+    closeFight();
+    writeExploreSnapshot();
+    audio.play('descendSweep');
+    if (game.floorNumber === 4) say(COMMANDER_WITHDRAWAL);
+    beginDescend();
+  };
+  rewardLeave = leave;
+  game.pendingReward = { context, cards: rolled };
+  setRewardCards(
+    rewardChoices(rolled),
+    {
+      onTake(id) {
+        if (rewardPanel.classList.contains('hidden') || runIsDead()) return;
+        audio.play('blessChime');
+        const pick = rolled.find((reward) => reward.id === id)!;
+        game.run = pick.kind === 'card' ? addReward(game.run, id) : addRelic(game.run, id);
+        if (pick.kind === 'relic') {
+          appendRunLog(`RELIC - ${(RELICS[id]?.name ?? id).toUpperCase()}`);
+        }
+        const platesTaken = pick.kind === 'relic' && id === 'bionic-plates';
+        if (platesTaken) applyBionicPlates();
+        leave();
+        if (platesTaken) pendingTransitionLine = 'Bionic plates installed - +3 integrity';
+        else if (pick.kind === 'relic' && id === 'potentia-coil') pendingTransitionLine = potentiaCoilLine();
+      },
+    },
+    game.run.upgrades,
+  );
+  shopVisit = null;
+  renderGenetor();
+  rewardPanel.classList.remove('hidden');
+}
+
+function victory(): void {
+  audio.play('victoryFanfare');
+  game.run = recordVictory(game.run, FINAL_FLOOR);
+  game.pendingReward = null;
+  game.mode = 'won';
+  sanctumPanel.classList.add('hidden');
+  shrinePanel.classList.add('hidden');
+  rewardPanel.classList.add('hidden');
+  showOverlay(WIN_TEXT, VICTORY_CODA);
+  showFinalScore();
+  archiveRun();
+  clearSave(localStorage);
+  restartButton.textContent = 'BEGIN AGAIN';
+  refreshHud();
+}
+
+function showFinalScore(): void {
+  const breakdown = scoreBreakdown(game.run, game.playerHp);
+  setOverlayScore(breakdown, saveBest(localStorage, breakdown.total));
+}
+
+function finishedRunEntry(): HistoryEntry {
+  return {
+    finishedAt: Date.now(),
+    won: game.mode === 'won',
+    floorsCleared: game.run.floorsCleared,
+    chambersCleared: game.run.chambersCleared,
+    kills: game.run.kills,
+    turns: game.run.turns,
+    relics: [...game.run.relics],
+    deckSize: game.run.deck.length,
+    hp: game.playerHp,
+    score: computeScore(game.run, game.playerHp),
+    crusade: game.run.crusade,
+  };
+}
+
+function archiveRun(): void {
+  if (!shouldRecord(runRecorded)) return;
+  runRecorded = true;
+  recordRunOnce(localStorage, finishedRunEntry());
+}
+
+function runIsDead(): boolean {
+  return game.mode === 'lost' || game.playerHp <= 0;
+}
+
+function loseRun(): void {
+  if (game.mode === 'lost') return;
+  if (tutorialController !== null) {
+    tutorialController.start();
+    return;
+  }
+  audio.play('deathDrone');
+  if (game.activeFight) {
+    recordFightTally();
+    game.playerHp = viewState().player.hp;
+  }
+  game.mode = 'lost';
+  game.pendingReward = null;
+  selectedSlot = null;
+  clearPending();
+  rewardPanel.classList.add('hidden');
+  optionsPanel.classList.add('hidden');
+  codexPanel.classList.add('hidden');
+  sanctumPanel.classList.add('hidden');
+  shrinePanel.classList.add('hidden');
+  showOverlay(DEATH_LINES[actOf(game.floorNumber)]);
+  showFinalScore();
+  archiveRun();
+  persistSnapshot({ ...snapshotSave(), mode: 'explore', lost: true });
+  restartButton.textContent = 'BEGIN AGAIN';
+  refreshHud();
+}
+
+function closeFight(): void {
+  fightFrameMinFootY = null;
+  if (!rewardPanel.classList.contains('hidden')) armBoardCloseGrace();
+  game.activeFight = null;
+  demoFight = false;
+  enemyPhasePlaying = false;
+  doorGrates = [];
+  game.doorsOpen = true;
+  game.pendingReward = null;
+  game.mode = 'explore';
+  selectedSlot = null;
+  clearPending();
+  explore = makeExploreState();
+  presenter.reset(explore);
+  overlay.classList.add('hidden');
+  rewardPanel.classList.add('hidden');
+  sanctumPanel.classList.add('hidden');
+  shrinePanel.classList.add('hidden');
+  restartButton.textContent = 'BEGIN AGAIN';
+  refreshHud();
+  if (!descending) persistSave();
+}
+
+function unclearedCombatChambers(): number {
+  return game.floor.rooms.filter((r) => r.type === 'combat' && r.cleared !== true).length;
+}
+
+function exitSanctumAt(pos: GridPos): Room | null {
+  const room = roomAt(game.floor, pos);
+  return room !== null && room.type === 'exit' && unclearedCombatChambers() <= 1 ? room : null;
+}
+
+function canLeaveSanctum(): boolean {
+  return game.mode === 'sanctum' && !descending;
+}
+
+function sanctumDescentTease(): string {
+  switch (resolveDescent(game.floorNumber)) {
+    case 'commander':
+      return `THE ${COMMANDER_NAME} WAITS BENEATH`;
+    case 'sentinel':
+      return 'THE TOMB SENTINEL STIRS BENEATH';
+    case 'congregation':
+      return 'THE BRAZEN CONGREGATION STIRS BENEATH';
+    case 'next':
+      return 'The forge sanctum opens';
+  }
+}
+
+function enterSanctum(): void {
+  if (!game.sanctumPrimerSeen) {
+    game.sanctumPrimerSeen = true;
+    appendRunLog(MECHANIC_PRIMERS.sanctum);
+  }
+  game.mode = 'sanctum';
+  reclaimCard = null;
+  sanctumActions.classList.remove('hidden');
+  sanctumPicker.classList.add('hidden');
+  sanctumHealButton.disabled = game.sanctumHealed || sanctumHealBlocked(game.run.crusade);
+  sanctumHealButton.textContent = sanctumHealBlocked(game.run.crusade)
+    ? SANCTUM_HEAL_WITHHELD_LABEL
+    : game.sanctumHealed
+      ? SANCTUM_HEAL_SPENT_LABEL
+      : SANCTUM_HEAL_LABEL;
+  sanctumReclaimButton.disabled = game.sanctumClaimed;
+  const standing = unclearedCombatChambers();
+  sanctumDescendButton.disabled = standing > 0;
+  sanctumDescendEarlyButton.hidden = standing !== 1;
+  const titheShort = EARLY_DESCENT_PARTS - game.run.parts;
+  const earlySealed = resolveDescent(game.floorNumber) !== 'next';
+  sanctumDescendEarlyButton.disabled = titheShort > 0;
+  sanctumDescendEarlyButton.textContent = earlySealed
+    ? EARLY_DESCENT_SEALED_LABEL
+    : titheShort > 0
+      ? `DESCEND EARLY - ${titheShort} PARTS SHORT`
+      : EARLY_DESCENT_LABEL;
+  sanctumIntegrity.textContent =
+    `INTEGRITY ${game.playerHp}/${playerMaxHp(viewState())}`;
+  sanctumPanel.classList.remove('hidden');
+  refreshHud();
+  if (standing === 1) say(EARLY_DESCENT_STANDING);
+  else if (standing > 0) say(sealedDescentLine());
+  else say(sanctumDescentTease());
+  persistSave();
+}
+
+function leaveSanctum(): void {
+  if (game.mode !== 'sanctum') return;
+  armBoardCloseGrace();
+  if (descending) {
+    flashError(DESCEND_IN_PROGRESS_MESSAGE);
+    return;
+  }
+  game.mode = 'explore';
+  sanctumPanel.classList.add('hidden');
+  reclaimCard = null;
+  reclaimKind = null;
+  resetFusionPicks();
+  messages.setBase('');
+  refreshHud();
+  persistSave();
+  say('The sanctum waits.');
+}
+
+function sanctumHeal(): void {
+  if (game.mode !== 'sanctum' || game.sanctumHealed) return;
+  if (sanctumHealBlocked(game.run.crusade)) {
+    flashError(SANCTUM_HEAL_WITHHELD_MESSAGE);
+    return;
+  }
+  const maxHp = playerMaxHp(viewState());
+  if (game.playerHp >= maxHp) {
+    flashError(INTEGRITY_WHOLE_MESSAGE);
+    return;
+  }
+  game.sanctumHealed = true;
+  game.playerHp = Math.min(maxHp, game.playerHp + SANCTUM_HEAL);
+  sanctumHealButton.disabled = true;
+  sanctumHealButton.textContent = SANCTUM_HEAL_SPENT_LABEL;
+  sanctumIntegrity.textContent = `INTEGRITY ${game.playerHp}/${maxHp}`;
+  explore = makeExploreState();
+  refreshHud();
+  persistSave();
+  audio.play('blessChime');
+}
+
+function shrineFusionCost(): number {
+  return hasRelicHook(game.run.relics, 'shrineFusionFree') && game.run.fusedCards.length === 0
+    ? 0
+    : FUSION_COST;
+}
+
+function reclaimPickerState(): UpgradePickerState {
+  return {
+    deck: game.run.deck,
+    upgrades: game.run.upgrades,
+    selectedId: reclaimCard,
+    kind: reclaimKind,
+    tunesUsed: game.run.tunesUsed ?? 0,
+    tuneSlotsBonus: game.run.tuneSlotsBonus ?? 0,
+    fusedCards: game.run.fusedCards ?? [],
+    parts: game.run.parts,
+    fusionCost: shrineFusionCost(),
+    fusing: reclaimFusing,
+    fusionFirstId: reclaimFusionFirst,
+  };
+}
+
+function renderSanctumPicker(): void {
+  renderUpgradePicker(
+    sanctumDeckList,
+    sanctumPreview,
+    sanctumPickActions,
+    reclaimPickerState(),
+    {
+      onSelect(cardId) {
+        if (game.mode !== 'sanctum' || !canUpgrade(game.run, cardId)) return;
+        reclaimCard = cardId;
+        reclaimKind = null;
+        renderSanctumPicker();
+      },
+      onKind(kind) {
+        reclaimKind = kind;
+        renderSanctumPicker();
+      },
+      onConfirm() {
+        if (reclaimKind !== null) applyReclaim(reclaimKind);
+      },
+      onBack() {
+        reclaimKind = null;
+        renderSanctumPicker();
+      },
+      onLeave() {
+        reclaimCard = null;
+        reclaimKind = null;
+        sanctumActions.classList.remove('hidden');
+        sanctumPicker.classList.add('hidden');
+      },
+    },
+    'BACK',
+  );
+}
+
+function openReclaimPicker(): void {
+  reclaimCard = null;
+  reclaimKind = null;
+  renderSanctumPicker();
+  sanctumActions.classList.add('hidden');
+  sanctumPicker.classList.remove('hidden');
+}
+
+function selectReclaim(cardId: string): void {
+  if (game.mode !== 'sanctum' || !canUpgrade(game.run, cardId)) return;
+  reclaimCard = cardId;
+  reclaimKind = null;
+  renderSanctumPicker();
+}
+
+function applyReclaim(kind: UpgradeKind): void {
+  if (game.mode !== 'sanctum' || game.sanctumClaimed) return;
+  if (reclaimCard === null || reclaimKind !== kind || !canUpgrade(game.run, reclaimCard)) return;
+  const cardId = reclaimCard;
+  if (kind === 'tune' && !hasTuneSlots(game.run)) {
+    say('NO TUNE SLOTS REMAIN THIS RUN');
+    return;
+  }
+  game.run = applyUpgrade(game.run, cardId, kind);
+  game.sanctumClaimed = true;
+  explore = makeExploreState();
+  sanctumReclaimButton.disabled = true;
+  sanctumActions.classList.remove('hidden');
+  sanctumPicker.classList.add('hidden');
+  reclaimCard = null;
+  reclaimKind = null;
+  audio.play('riteChime');
+  refreshHud();
+  persistSave();
+  say(`${cardDef(cardId).name} ${kind === 'sanctify' ? 'sanctified' : 'tuned'}`);
+}
+
+function dispatchDescent(): void {
+  audio.play('descendSweep');
+  const target = resolveDescent(game.floorNumber);
+  if (target === 'sentinel') beginArenaDescend();
+  else if (target === 'commander') beginTauArenaDescend();
+  else if (target === 'congregation') beginCongregationDescend();
+  else beginDescend();
+}
+
+function sealedDescentLine(): string {
+  return `THE DESCENT IS SEALED - ${unclearedCombatChambers()} CHAMBERS STILL STAND`;
+}
+
+function sanctumDescend(): void {
+  if (game.mode !== 'sanctum' || descending) return;
+  if (unclearedCombatChambers() > 0) {
+    flashError(sealedDescentLine());
+    return;
+  }
+  dispatchDescent();
+}
+
+function sanctumDescendEarly(): void {
+  if (game.mode !== 'sanctum' || descending) return;
+  if (unclearedCombatChambers() !== 1) return;
+  if (resolveDescent(game.floorNumber) !== 'next') {
+    flashError(EARLY_DESCENT_SEALED_MESSAGE);
+    return;
+  }
+  if (game.run.parts < EARLY_DESCENT_PARTS) return;
+  game.run = payParts(game.run, EARLY_DESCENT_PARTS);
+  appendRunLog(`EARLY DESCENT - ${EARLY_DESCENT_PARTS} PARTS - ONE CHAMBER UNCOUNTED`);
+  refreshPartsHud();
+  dispatchDescent();
+}
+
+let descendTimer: number | null = null;
+let finishPendingDescend: (() => void) | null = null;
+
+function beginDescendTransition(finish: () => void): void {
+  descending = true;
+  finishPendingDescend = finish;
+  sanctumPanel.classList.add('fading');
+  descendTimer = window.setTimeout(completeDescend, DESCEND_FADE_MS);
+}
+
+function cancelDescend(): void {
+  if (descendTimer !== null) {
+    window.clearTimeout(descendTimer);
+    descendTimer = null;
+  }
+  descending = false;
+  finishPendingDescend = null;
+}
+
+function completeDescend(): void {
+  if (!descending) return;
+  const finish = finishPendingDescend;
+  cancelDescend();
+  finish?.();
+}
+
+function beginDescend(): void {
+  beginDescendTransition(finishDescend);
+}
+function rollFloorModifier(): void {
+  game.run = {
+    ...game.run,
+    floorModifier: drawFloorModifier(
+      game.floorNumber,
+      Math.random,
+      game.run.crusade === 'marked-by-the-void' ? 0 : modifierNoneOdds(actOf(game.floorNumber)),
+    ),
+  };
+}
+
+function announceFloorModifier(): void {
+  const modifier = game.run.floorModifier;
+  if (modifier !== null) say(modifierById(modifier).announce);
+}
+
+function finishDescend(): void {
+  game.floorNumber += 1;
+  game.run = recordDescend(game.run);
+  const crossedAct = actOf(game.floorNumber) !== actOf(game.floorNumber - 1);
+  if (crossedAct) {
+    game.playerHp = Math.min(maxHpForRelics(game.run.relics), game.playerHp + ACT_RECOVERY_HEAL);
+  }
+  game.floor = generateFloor(game.floorNumber, Math.random, biomeFor(game.floorNumber));
+  rollFloorModifier();
+  panOffset.x = 0;
+  panOffset.y = 0;
+  game.playerGrid = { ...floorEntry(game.floor) };
+  settleFloor();
+  logFloorEntry();
+  const act = actOf(game.floorNumber);
+  if (crossedAct) {
+    say(act === 2 ? FOUNDRY_ARRIVAL : VAULT_ARRIVAL);
+    charterAcknowledged = false;
+    showCharter(CHARTER_TITLE, act === 2 ? CHARTER_ACT2 : CHARTER_ACT3);
+  }
+  announceFloorModifier();
+  if (crossedAct) {
+    say(ACT_RECOVERY_MESSAGE);
+    appendRunLog(`ACT RECOVERY - +${ACT_RECOVERY_HEAL} INTEGRITY`);
+  }
+  speakPendingTransitionLine();
+}
+
+function speakPendingTransitionLine(): void {
+  if (pendingTransitionLine === null) return;
+  const line = pendingTransitionLine;
+  pendingTransitionLine = null;
+  say(line);
+}
+
+function beginArenaDescend(): void {
+  beginDescendTransition(finishArenaDescend);
+}
+
+function finishArenaDescend(): void {
+  game.floor = generateArena();
+  rollFloorModifier();
+  panOffset.x = 0;
+  panOffset.y = 0;
+  game.playerGrid = { ...floorEntry(game.floor) };
+  settleFloor();
+  appendRunLog('THE SENTINEL ARENA - ENTRY LOGGED');
+  say('THE TOMB SENTINEL STIRS - IT WAKES AS YOU APPROACH');
+  announceFloorModifier();
+}
+
+function beginTauArenaDescend(): void {
+  beginDescendTransition(finishTauArenaDescend);
+}
+
+function finishTauArenaDescend(): void {
+  game.floor = generateTauArena();
+  rollFloorModifier();
+  panOffset.x = 0;
+  panOffset.y = 0;
+  game.playerGrid = { ...floorEntry(game.floor) };
+  settleFloor();
+  appendRunLog('THE COMMANDER ARENA - ENTRY LOGGED');
+  say(COMMANDER_ARRIVAL);
+  announceFloorModifier();
+}
+
+function beginCongregationDescend(): void {
+  beginDescendTransition(finishCongregationDescend);
+}
+
+function finishCongregationDescend(): void {
+  game.floor = generateCongregationArena();
+  rollFloorModifier();
+  panOffset.x = 0;
+  panOffset.y = 0;
+  game.playerGrid = { ...floorEntry(game.floor) };
+  settleFloor();
+  appendRunLog('THE CONGREGATION ARENA - ENTRY LOGGED');
+  say(CONGREGATION_GREETING);
+  announceFloorModifier();
+}
+
+function settleFloor(): void {
+  game.explored = [];
+  game.revealed = new Map();
+  game.doorsOpen = true;
+  game.activeFight = null;
+  game.mode = 'explore';
+  game.sanctumHealed = false;
+  game.sanctumClaimed = false;
+  game.consoleIntel = true;
+  game.scanArmed = false;
+  consoleHintGiven = false;
+  game.tauIncursionSeen = false;
+  game.shrinePrimerSeen = false;
+  game.hazardPrimerSeen = false;
+  game.statusPrimerSeen = false;
+  game.stancePrimerSeen = false;
+  game.usedShrines = [];
+  game.usedConclaves = [];
+  floorTints = computeRoomTints(game.floor);
+  floorDecals = decalAt(game.floor);
+  invalidateTileLayer();
+  reveal(game.playerGrid);
+  explore = makeExploreState();
+  selectedSlot = null;
+  clearPending();
+  presenter.reset(explore);
+  overlay.classList.add('hidden');
+  overlay.classList.remove('fading');
+  sanctumPanel.classList.add('hidden');
+  sanctumPanel.classList.remove('fading');
+  closeShrine();
+  restartButton.textContent = 'BEGIN AGAIN';
+  refreshHud();
+  persistSave();
+}
+
+function renderShrinePicker(): void {
+  renderUpgradePicker(
+    shrineDeckList,
+    shrinePreview,
+    shrinePickActions,
+    reclaimPickerState(),
+    {
+      onSelect(cardId) {
+        shrineSelect(cardId);
+      },
+      onKind(kind) {
+        reclaimKind = kind;
+        renderShrinePicker();
+      },
+      onConfirm() {
+        if (reclaimFusing) {
+          applyFusion();
+          return;
+        }
+        if (reclaimKind !== null) applyShrine(reclaimKind);
+      },
+      onBack() {
+        if (reclaimFusing) {
+          resetFusionPicks();
+          say(fusionPromptLine());
+        } else {
+          reclaimKind = null;
+        }
+        renderShrinePicker();
+      },
+      onFuse() {
+        if (!fusionReady(reclaimPickerState())) {
+          flashError(shrineFusionCost() === 0
+            ? 'THE RITE OF UNIFICATION DEMANDS ONLY TWO UNFUSED RITES'
+            : `THE RITE OF UNIFICATION DEMANDS ${FUSION_COST} PARTS AND TWO UNFUSED RITES`);
+          return;
+        }
+        resetFusionPicks();
+        reclaimCard = null;
+        reclaimKind = null;
+        reclaimFusing = true;
+        say(fusionPromptLine());
+        renderShrinePicker();
+      },
+      onLeave() {
+        closeShrine();
+      },
+    },
+    'LEAVE',
+  );
+  const deadEnd = shrineDeadEndLine();
+  if (deadEnd !== null) say(deadEnd);
+}
+
+function hasReclaimableRite(): boolean {
+  return game.run.deck.some((id) => canUpgrade(game.run, id));
+}
+
+function hasUnfusedReclaimableRite(): boolean {
+  return game.run.deck.some((id) => !isFusedId(id) && canUpgrade(game.run, id));
+}
+
+function hasValidSecondRite(firstId: string): boolean {
+  const firstStages = cardTargetStages(cardDef(firstId)).length;
+  return game.run.deck.some((id) => {
+    if (isFusedId(id) || !canUpgrade(game.run, id)) return false;
+    if (id === firstId) return game.run.deck.filter((entry) => entry === id).length >= 2;
+    return firstStages + cardTargetStages(cardDef(id)).length <= MAX_CAST_STAGES;
+  });
+}
+
+function shrineDeadEndLine(): string | null {
+  if (reclaimKind !== null || reclaimCard !== null) return null;
+  if (reclaimFusing) {
+    if (reclaimFusionFirst !== null) {
+      return hasValidSecondRite(reclaimFusionFirst) ? null : 'NO VALID SECOND RITE REMAINS';
+    }
+    if (hasUnfusedReclaimableRite()) return null;
+  } else if (hasReclaimableRite()) {
+    return null;
+  }
+  return 'NO ELIGIBLE RITES REMAIN THIS RUN';
+}
+
+function shrineDeadEndShowing(): boolean {
+  return !shrinePanel.classList.contains('hidden') && shrineDeadEndLine() !== null;
+}
+
+function fusionPromptLine(): string {
+  return shrineFusionCost() === 0
+    ? 'PICK TWO RITES TO UNIFY - THE SACRISTY KEY FORGOES THE PRICE'
+    : `PICK TWO RITES TO UNIFY - THE SHRINE DEMANDS ${FUSION_COST} PARTS`;
+}
+
+function openShrine(key: string): void {
+  if (!game.shrinePrimerSeen) {
+    game.shrinePrimerSeen = true;
+    appendRunLog(MECHANIC_PRIMERS.shrine);
+  }
+  shrineOpenedAt = performance.now();
+  shrineKey = key;
+  pendingPurgeCard = null;
+  reclaimCard = null;
+  reclaimKind = null;
+  resetFusionPicks();
+  renderPurgeList(shrinePurgeList, game.run.deck, game.run, shrinePurgePick);
+  hideTip();
+  shrinePanel.classList.remove('hidden');
+  say('THE SHRINE WAKES - RECLAIM ONE RITE');
+  renderShrinePicker();
+}
+
+function shrineSelect(cardId: string): void {
+  if (shrinePanel.classList.contains('hidden')) return;
+  if (performance.now() - shrineOpenedAt < PANEL_INPUT_GRACE_MS) return;
+  if (pendingPurgeCard !== null) {
+    pendingPurgeCard = null;
+    renderPurgeList(shrinePurgeList, game.run.deck, game.run, shrinePurgePick);
+  }
+  if (reclaimFusing) {
+    if (isFusedId(cardId)) {
+      flashError('THE RITE OF UNIFICATION TAKES ONLY UNFUSED RITES');
+      return;
+    }
+    if (reclaimFusionFirst === null) reclaimFusionFirst = cardId;
+    else reclaimCard = cardId;
+    renderShrinePicker();
+    return;
+  }
+  if (!canUpgrade(game.run, cardId)) return;
+  reclaimCard = cardId;
+  reclaimKind = null;
+  renderShrinePicker();
+}
+
+function resetFusionPicks(): void {
+  reclaimFusing = false;
+  reclaimFusionFirst = null;
+}
+
+function applyFusion(): void {
+  if (shrinePanel.classList.contains('hidden') || shrineKey === null) return;
+  if (!reclaimFusing) return;
+  if (reclaimFusionFirst === null || reclaimCard === null) {
+    flashError('CHOOSE TWO CARDS TO UNIFY');
+    return;
+  }
+  const first = cardDef(reclaimFusionFirst);
+  const second = cardDef(reclaimCard);
+  const sizeBefore = game.run.deck.length;
+  const partsBefore = game.run.parts;
+  const cost = shrineFusionCost();
+  game.run = fuseCards(game.run, reclaimFusionFirst, reclaimCard, Math.random, cost);
+  if (game.run.deck.length !== sizeBefore - 1 || game.run.parts !== partsBefore - cost) {
+    flashError('THE SHRINE REFUSES THAT UNIFICATION');
+    return;
+  }
+  const fused = game.run.fusedCards[game.run.fusedCards.length - 1]!;
+  const partsSpent = cost > 0 ? ` - ${cost} PARTS` : '';
+  appendRunLog(`UNIFIED ${fused.name.toUpperCase()} FROM ${first.name.toUpperCase()} AND ${second.name.toUpperCase()}${partsSpent}`);
+  game.usedShrines.push(shrineKey);
+  explore = makeExploreState();
+  closeShrine();
+  refreshHud();
+  persistSave();
+  audio.play('fusionChime');
+  say(`${fused.name} unified from ${first.name} and ${second.name}`);
+}
+
+function applyShrine(kind: UpgradeKind): void {
+  if (shrinePanel.classList.contains('hidden') || shrineKey === null) return;
+  if (reclaimCard === null || reclaimKind !== kind || !canUpgrade(game.run, reclaimCard)) return;
+  if (!game.run.deck.includes(reclaimCard)) {
+    flashError('THE SHRINE REFUSES A RITE NO LONGER IN THE DECK');
+    return;
+  }
+  const cardId = reclaimCard;
+  if (kind === 'tune' && !hasTuneSlots(game.run)) {
+    say('NO TUNE SLOTS REMAIN THIS RUN');
+    return;
+  }
+  game.run = applyUpgrade(game.run, cardId, kind);
+  game.usedShrines.push(shrineKey);
+  appendRunLog(`THE SHRINE SLEEPS - ${kind.toUpperCase()} SPENT`);
+  explore = makeExploreState();
+  closeShrine();
+  audio.play('riteChime');
+  refreshHud();
+  persistSave();
+  say(`${cardDef(cardId).name} ${kind === 'sanctify' ? 'sanctified' : 'tuned'}`);
+}
+
+function closeShrine(): void {
+  if (!shrinePanel.classList.contains('hidden')) armBoardCloseGrace();
+  shrinePanel.classList.add('hidden');
+  shrineKey = null;
+  pendingPurgeCard = null;
+  reclaimCard = null;
+  reclaimKind = null;
+  resetFusionPicks();
+  messages.clearNotice();
+  arrivalHold = null;
+  statusLineKey = null;
+  floorTints = computeRoomTints(game.floor);
+}
+
+function renderPurgePreview(): void {
+  if (pendingPurgeCard === null) return;
+  renderPreviewMarkup(shrinePreview, purgePreviewMarkup(cardDef(pendingPurgeCard)));
+}
+
+function shrinePurgePick(cardId: string): void {
+  if (shrinePanel.classList.contains('hidden') || shrineKey === null) return;
+  if (performance.now() - shrineOpenedAt < PANEL_INPUT_GRACE_MS) return;
+  if (pendingPurgeCard !== cardId) {
+    pendingPurgeCard = cardId;
+    renderPurgeList(shrinePurgeList, game.run.deck, game.run, shrinePurgePick, pendingPurgeCard);
+    renderPurgePreview();
+    return;
+  }
+  pendingPurgeCard = null;
+  const deckSize = game.run.deck.length;
+  game.run = purgeCard(game.run, cardId);
+  if (game.run.deck.length === deckSize) {
+    flashError('THE SHRINE REFUSES THAT PURGE');
+    return;
+  }
+  game.usedShrines.push(shrineKey);
+  explore = makeExploreState();
+  closeShrine();
+  refreshHud();
+  persistSave();
+  say(`${cardDef(cardId).name} purged from the deck`);
+}
+
+function conclaveKey(roomId: string): string {
+  return `${game.floorNumber}:${roomId}`;
+}
+
+function arrive(pos: GridPos, startedInsideSanctum: boolean, isPathTerminal: boolean): void {
+  arrivalHold = { x: pos.x, y: pos.y };
+  reveal(pos);
+  refreshHud();
+  const room = roomAt(game.floor, pos);
+  const tile = game.floor.board[pos.y]![pos.x];
+  if (room?.type === 'combat' && room.cleared !== true) {
+    if (game.activeFight === null) {
+      if (room.commander === true && tile === 'console' && game.consoleIntel) {
+        beginRoomFight(room, pos);
+        touchConsole();
+        return;
+      }
+      beginRoomFight(room, pos);
+      return;
+    }
+    if (room.commander === true && tile === 'console' && game.consoleIntel) touchConsole();
+    return;
+  }
+  if (room) {
+    if (room.type === 'exit') {
+      if (startedInsideSanctum) persistSave();
+      else if (isPathTerminal && exitSanctumAt(pos) !== null) {
+        say('Exit chamber - the forge awaits');
+        enterSanctum();
+      } else {
+        say('Exit chamber - sealed until the chambers fall');
+      }
+      return;
+    }
+    if (room.type === 'conclave' && !game.usedConclaves.includes(conclaveKey(room.id))) {
+      say(genetorGreeting(game.floorNumber));
+      openRewards('conclave');
+      persistSave();
+      return;
+    }
+  }
+  if (tile === 'shrine') {
+    if (!game.usedShrines.includes(tileKey(pos.x, pos.y))) {
+      openShrine(tileKey(pos.x, pos.y));
+    } else {
+      say('The shrine sleeps. Its rite has been reclaimed.');
+    }
+    return;
+  }
+  if (tile === 'console') {
+    touchConsole();
+    return;
+  }
+  if (adjacentTile(pos, 'datastack')) {
+    touchDatastack();
+    return;
+  }
+  if (!consoleHintGiven && game.consoleIntel && adjacentTile(pos, 'console')) {
+    consoleHintGiven = true;
+    say(CONSOLE_HINT_LINE);
+  }
+  if (room) {
+    if (room.type === 'combat') say('Combat chamber - cleared');
+    else if (room.type === 'shrine') say('Shrine chamber');
+    else if (room.type === 'conclave') say('Conclave chamber');
+  }
+  persistSave();
+}
+
+function touchConsole(): void {
+  emitTutorial('console-step');
+  if (game.consoleIntel) {
+    game.consoleIntel = false;
+    game.run = addParts(game.run, CONSOLE_PARTS);
+    refreshPartsHud();
+    if (game.activeFight) {
+      game.activeFight.scannedTurns = 99;
+      say('THE CONSOLE YIELDS ITS INTEL AND 2 PARTS');
+    } else {
+      game.scanArmed = true;
+      say('THE CONSOLE YIELDS 2 PARTS - THE NEXT FIGHT STARTS SCANNED');
+    }
+  } else {
+    say('The console sleeps. Its protocols are already reclaimed.');
+  }
+  persistSave();
+}
+
+function adjacentTile(pos: GridPos, kind: TileKind): boolean {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (game.floor.board[pos.y + dy]?.[pos.x + dx] === kind) return true;
+    }
+  }
+  return false;
+}
+
+function touchDatastack(): void {
+  if (game.consoleIntel) {
+    game.consoleIntel = false;
+    game.run = addParts(game.run, CONSOLE_PARTS);
+    refreshPartsHud();
+    if (game.activeFight) {
+      game.activeFight.scannedTurns = 99;
+      say('THE ARCHIVE STACK YIELDS ITS INTEL AND 2 PARTS');
+    } else {
+      game.scanArmed = true;
+      say('THE ARCHIVE STACK YIELDS 2 PARTS - THE NEXT FIGHT STARTS SCANNED');
+    }
+  } else {
+    say('The archive stack sleeps. Its protocols are already reclaimed.');
+  }
+  persistSave();
+}
+
+function firstTriggerTile(path: GridPos[]): number {
+  for (let i = 0; i < path.length; i++) {
+    if (combatThresholdRoom(game.floor, path[i]!)) return i;
+  }
+  return path.length - 1;
+}
+
+function resetPresenterToFight(fight: CombatState): void {
+  presenter.reset(fight);
+}
+
+function mergePresenterToFight(fight: CombatState): void {
+  presenter.mergeFight(fight);
+}
+
+type ChamberPresentation = (fight: CombatState) => void;
+
+function playFightIntro(fight: CombatState, typeId: EnemyTypeId): void {
+  const boss = fight.enemies.find((e) => e.typeId === typeId);
+  if (!boss) return;
+  playerActionPlaying = false;
+  presenter.playIntro(boss.id, fight.board, () => {});
+}
+
+function frameFightPack(fight: CombatState): void {
+  const feet = fight.enemies
+    .filter((enemy) => enemy.hp > 0)
+    .map((enemy) => tileFoot(fight.board, enemy.pos, ENEMY_TYPES[enemy.typeId as EnemyTypeId].footOffset).y);
+  fightFrameMinFootY = feet.length === 0 ? null : Math.min(...feet);
+}
+
+function beginRoomFight(room: Room, entry: GridPos, present: ChamberPresentation = resetPresenterToFight): void {
+  if (room.cleared === true) return;
+  if (room.boss === true) {
+    beginBossFight(room, entry, present);
+    return;
+  }
+  if (room.commander === true) {
+    beginCommanderFight(room, entry, present);
+    return;
+  }
+  if (room.congregation === true) {
+    beginCongregationFight(room, entry, present);
+    return;
+  }
+  const fightRng = roomFightRng(room);
+  const encounter = sealEncounter(
+    game.floorNumber,
+    game.run.fightsWon,
+    fightRng,
+    biomeFor(game.floorNumber),
+  );
+  const tauParty = encounter.some((e) => TAU_TYPES.includes(e.typeId));
+  if (tauParty && !game.tauIncursionSeen) {
+    game.tauIncursionSeen = true;
+    say("A T'AU SALVAGE PARTY BREACHED THE SHRINE");
+  }
+  if (tauParty && !game.tauPrimerSeen) {
+    game.tauPrimerSeen = true;
+    appendRunLog(MECHANIC_PRIMERS.tau);
+  }
+  const isEliteLed = encounter.some((slot) => slot.elite);
+  const placements = spawnPlacements(
+    encounter,
+    entry,
+    roomBoard(game.floor, room),
+    fightRng,
+    { rect: { x: room.x, y: room.y, w: room.w, h: room.h }, center: room.center },
+  ).map((placement) => ({
+    ...placement,
+    hp: easeDeepPackHp(enemyMaxHp(placement.typeId, placement.elite === true), game.floorNumber, isEliteLed),
+  }));
+  lockChamber(placements, entry, room, '', undefined, present);
+  if (game.activeFight !== null) frameFightPack(game.activeFight);
+}
+
+function bossVariantKey(room: Room): string {
+  return `${game.floorNumber}:${room.id}:${game.rngState}`;
+}
+
+function beginBossFight(room: Room, entry: GridPos, present: ChamberPresentation = resetPresenterToFight): void {
+  lockChamber(
+    [{
+      typeId: 'sentinel',
+      pos: arenaBossSpawn(game.floor),
+      facing: 2,
+      reprise: game.floorNumber === 4,
+      variant: bossVariantRoll(bossVariantKey(room)) ? 'prime' : undefined,
+    }],
+    entry,
+    room,
+    'THE TOMB SENTINEL WAKES - DOORS SEALED',
+    undefined,
+    (fight) => {
+      present(fight);
+      playFightIntro(fight, 'sentinel');
+    },
+  );
+}
+
