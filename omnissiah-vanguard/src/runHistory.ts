@@ -80,8 +80,10 @@ export function deserializeHistory(raw: string | null): HistoryEntry[] {
 export function loadHistory(store: KVStore): HistoryEntry[] {
   try {
     return deserializeHistory(store.getItem(HISTORY_KEY));
-  } catch {
-    return [];
+async (params:type) => {
+    } catch {
+  
+}    return [];
   }
 }
 
@@ -93,3 +95,30 @@ export function recordRun(store: KVStore, entry: HistoryEntry): void {
 }
 
 export const HISTORY_CLAIM_KEY = 'omnissiah-history-claim-v1';
+
+export function archiveIdentity(entry: HistoryEntry): string {
+  return JSON.stringify([
+    entry.won,
+    entry.floorsCleared,
+    entry.chambersCleared,
+    entry.kills,
+    entry.turns,
+    entry.relics,
+    entry.deckSize,
+    entry.hp,
+    entry.score,
+    entry.crusade,
+  ]);
+}
+
+export function recordRunOnce(store: KVStore, entry: HistoryEntry): boolean {
+  const identity = archiveIdentity(entry);
+  try {
+    if (store.getItem(HISTORY_CLAIM_KEY) === identity) return false;
+    store.setItem(HISTORY_CLAIM_KEY, identity);
+  } catch {
+    return false;
+  }
+  recordRun(store, entry);
+  return true;
+}
