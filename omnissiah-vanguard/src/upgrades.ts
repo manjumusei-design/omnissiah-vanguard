@@ -265,7 +265,7 @@ export function boostedEffect(effect: CardEffect, bonus: number): CardEffect {
   }
 }
 
-export function CardEffects(card: CardDef): CardEffect[] {
+export function cardEffects(card: CardDef): CardEffect[] {
   const halves = parseFusedId(card.id) ?? (card as Partial<FusedCardDef>).fusedFrom ?? null;
   if (!halves) {
     return card.second ? [card.effect, card.second] : [card.effect];
@@ -311,10 +311,10 @@ export function effectTargetNeed(effect: CardEffect): TargetNeed {
   }
 }
 
-export function effectTIleNeeds(effect: CardEffect): number {
-  if (effect.kind === 'sanctify') return effect.shape === 'tile' ? effect.count ?? 1: 0;
+export function effectTileNeeds(effect: CardEffect): number {
+  if (effect.kind === 'sanctify') return effect.shape === 'tile' ? effect.count ?? 1 : 0;
   if (effect.kind === 'summonTurret') return effect.count ?? 1;
-  return effectTargetNeed(effect) === 'tile' ? 1: 0;
+  return effectTargetNeed(effect) === 'tile' ? 1 : 0;
 }
 
 export type CastStageNeed = 'unit' | 'tile';
@@ -420,11 +420,11 @@ export interface UpgradePreview {
   cardId: string;
   name: string;
   costBefore: number;
+  costAfter: number;
   bonusLabel: string | null;
   allowed: boolean;
   refusal: UpgradeRefusal | null;
 }
-
 
 export function upgradePreview(card: CardDef, run: Upgradable, kind: UpgradeKind): UpgradePreview {
   const costBefore = effectiveCost(card, run);
@@ -454,7 +454,7 @@ export interface UpgradeEntry {
 }
 
 export function upgradeEntries(deck: string[], run: Upgradable): UpgradeEntry[] {
-  const counts = new Map< string, number>();
+  const counts = new Map<string, number>();
   for (const id of deck) counts.set(id, (counts.get(id) ?? 0) + 1);
   return [...counts.entries()].map(([id, count]) => {
     const def = resolveCard(id, run.fusedCards);
@@ -469,4 +469,3 @@ export function upgradeEntries(deck: string[], run: Upgradable): UpgradeEntry[] 
     };
   });
 }
-
