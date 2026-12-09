@@ -745,7 +745,7 @@ body.combat #top-unit > #objective {
   flex: 1 1 auto;
   min-width: 2px;
   height: 14px;
-  background: var(--dark-crimson)
+  background: var(--dark-crimson);
 }
 
 #integrity .seg.filled {
@@ -2760,7 +2760,7 @@ body.no-motion .preview-card .art .seal {
 }
 
 #tutorial-confirm.hidden {
-  display:none;
+  display: none;
 }
 
 #tutorial-confirm-box {
@@ -3066,7 +3066,7 @@ body.no-motion .tutorial-popup-continue {
 }
 
 .card .hpcost {
-  font-stretch: semi-expanded;
+  font-size: 10px;
 }
 
 .card .name {
