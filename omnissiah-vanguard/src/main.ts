@@ -1,70 +1,429 @@
-import { isBlocked, makeDemoBoard } from './board';
+import { isBlocked, makeDemoBoard, type TileKind } from './board';
+import { AudioEngine, CUE_IDS, castCueForCard, type CueId } from './audio';
+import {
+  BOSS_VARIANT_NAMES,
+  COMMANDER_BONUS_PARTS,
+  bossPlateName,
+  commanderSpoils,
+  SENTINEL_PHASE2_HP,
+  sentinelMaxHp,
+  sentinelRepair,
+  bossPlateMaxHp,
+  bossVariantRoll,
+  type BossVariant,
+} from './boss';
+import { type AffixId } from './affixes';
 import { CARDS, type CardDef } from './cards';
 import {
-  ENERGY_PER_TURN,
+  gravWellTiles,
+  armedVentTiles,
+  forecastCastDamage,
+  HAZARD_DAMAGE,
   MOVE_RANGE,
   PLAYER_MAX_HP,
+  aimAtNearestVisibleFoe,
+  applyBoardMutation,
   castRite,
   computeThreatCounts,
   createCombat,
+  damageBoostSources,
+  damageEnemy,
+  diagonalOpen,
   drawCards,
+  energyPerTurn,
   endPlayerTurn,
+  castRange,
+  chebyshev,
   enemyTurn,
+  enemyMaxHp,
+  facingFromDelta,
+  fighterName,
+  healCastDoesNothing,
+  maxHpForRelics,
   movePlayer,
+  playerMaxHp,
+  REAPABLE_TYPES,
+  riteCost,
+  SANCTIFIED_BONUS,
+  sanctifiedStrikeDamage,
+  scanRevealed,
+  scrambleHand,
+  setFacing,
+  tilesWithin,
+  ventArmed,
   type CombatState,
+  type CombatEvent,
 } from './combat';
+import {
+  CODEX_ENTRIES,
+  DOCTRINE_DOCS,
+  GLOSSARY,
+  TERRAIN,
+  CODEX_KEY,
+  codexStats,
+  codexUnlocked,
+  loadCodex,
+  mergeCodex,
+  nextCodexSelection,
+  saveCodex,
+  threatLabel,
+  type CodexData,
+} from './codex';
 import { ENEMY_TYPES, type EnemyTypeId } from './enemies';
-import { enemyHitRect, loadEnemyArt, loadRig, loadTurretArt } from './rig';
-import { tileFoot } from './render';
+import { hideGlossaryPop, installGlossaryHover, moveGlossaryPop, showGlossaryPop } from './glossary';
+import { floorEntrySlot } from './servicelog';
+import { MECHANIC_PRIMERS } from './tutorial';
+import {
+  TAU_TYPES, easeDeepPackHp, sealEncounter, spawnPlacements, type SpawnPlacement } from './encounters';
+import {
+  arenaBossSpawn,
+  chamberGateTiles,
+  combatThresholdRoom,
+  congregationBossSpawn,
+  congregationSanctumTiles,
+  congregationSatelliteSpawns,
+  computeDoors,
+  computeVisibility,
+  decalAt,
+  deriveFloorTerrain,
+  generateArena,
+  generateCongregationArena,
+  generateFloor,
+  generateTauArena,
+  roomAt,
+  roomBoard,
+  sealedBoard,
+  tauArenaBossSpawn,
+  tauArenaEscortSpawn,
+  type DecalKind,
+  type DungeonFloor,
+  type Room,
+} from './dungeon';
+import { drawEnemyPortrait, enemyHitRect, loadEnemyArt, loadRig, loadTurretArt } from './rig';
+import { loadPriest3DFrames } from './priest3d';
+import { PRIEST_FOOT_OFFSET, statusPipViews, tileFoot, WALL_HEIGHT, type FloaterView, type GlowView, type TileTint, type UnitView } from './render';
+import { setForcedReducedMotion } from './rig';
+import {
+  clearSave,
+  readSaveOutcome,
+  writeSave,
+  SAVE_KEY,
+  SAVE_VERSION,
+  type PendingRewardContext,
+  type PendingRewardData,
+  type SavableMode,
+  type SaveData,
+} from './save';
+import { consumeImportSuppression } from './import-suppression';
+import { OPTIONS_KEY, loadOptions, saveOptions, type Options } from './options';
+import { BEST_KEY, computeScore, loadBest, saveBest, scoreBreakdown } from './score';
+import {
+  HISTORY_KEY,
+  loadHistory,
+  recordRunOnce,
+  shouldRecord,
+  type HistoryEntry,
+} from './runHistory';
 import { loadBoardTextures } from './textures';
-import { toGrid, toScreen, type GridPos } from './projection';
-import { BRASS } from './palette';
+import {
+  clampCameraToGrid,
+  readField,
+  snapToPixel,
+  spriteBodyGridAt,
+  toGrid,
+  toScreen,
+  type GridPos,
+  type ScreenPos,
+  type SpriteHit,
+} from './projection';
+import {
+  MIN_ZOOM,
+  boardFromScreen,
+  clampZoom,
+  screenFromBoard,
+  zoomAfterWheel,
+  type Point,
+} from './zoom';
+import { ASH_GRAY, BRASS, NEAR_BLACK } from './palette';
 import {
   createBackground,
+  drawScreenBackdrop,
   drawScene,
+  drawTerrainSample,
+  type TerrainSampleKind,
   type Camera,
   type IntentView,
   type Scene,
 } from './render';
 import { Presenter } from './present';
+import { PresenterClock, PRESENTER_HEARTBEAT_MS } from './presentClock';
 import { planEnemyTurn } from './combat';
-import { blocksNewAction, canConfirm, pendingStatus, type PendingAction } from './pending';
-import { castHint, castTargeting, resolveCastClick, type CastTargeting } from './targeting';
+import { armedCastStatus, blocksNewAction, canConfirm, CONFIRM_HINT, isSelfCast, needsSecondTurretTile, pendingStatus, routeClick, type PendingAction } from './pending';
+import { gateDrift, pendingGate, QueuedEndTurn, type PendingGate } from './turnGate';
+import { TurnStartDraws } from './turn-start';
+import { castHint, castStageTargeting, castTargeting, isNoTargetCast, legalTargetKeys, type CastTargeting } from './targeting';
+import { MessageStack, sentenceCase } from './messages';
 import { tileKey } from './threat';
+import { RELICS, hasRelicHook } from './relics';
+import { drawFloorModifier, modifierById, stormRearms } from './modifiers';
+import { ACTS, actOf, biomeFor, modifierNoneOdds, resolveDescent } from './floorFlow';
+import { genetorGreeting } from './genetor';
 import {
   DECK_CAP,
   DOCTRINES,
+  FUSION_COST,
+  addRelic,
   addReward,
+  addParts,
   createRun,
-  doctrineHints,
+  addKillsByType,
+  fuseCards,
+  markEncountered,
+  MAX_CAST_STAGES,
+  payParts,
+  purgeCard,
+  recordDescend,
+  recordVictory,
   recordWin,
+  rollConclaveVisit,
   rollRewards,
+  SHOP_PRICES,
+  runSummary,
+  acceptCrusade,
+  comboPricingBlocked,
+  CRUSADES,
+  crusadeBossParts,
+  crusadePartsPerKill,
+  drawCrusade,
+  genetorPrice,
+  sanctumHealBlocked,
+  startingIntegrity,
+  type CrusadeId,
+  type Reward,
   type RunState,
+  type ShopOffer,
+  type ShopOfferKind,
+  type ShopVisit,
 } from './run';
-import { makeDemoUnits } from './units';
 import {
+  hasTuneSlots,
+  applyUpgrade,
+  canUpgrade,
+  cardEffects,
+  cardTargetStages,
+  effectiveCost,
+  isFusedId,
+  resolveCard,
+  upgradedCardView,
+  type UpgradeKind,
+} from './upgrades';
+import { makeDemoUnits, type Facing } from './units';
+import {
+  comboCost,
   flashEnergy,
+  pushRejectedTile,
+  objectiveText,
+  renderCodexIndex,
+  renderGlossaryIndex,
+  renderPurgeList,
+  renderPreviewMarkup,
+  purgePreviewMarkup,
+  renderTerrainIndex,
+  renderUpgradePicker,
+  renderUpgradeRows,
+  setBossPlate,
+  setChargeReadout,
+  setCodexDetail,
+  setGlossaryDetail,
+  setTerrainDetail,
   setDeckLabel,
-  setDeckViewer,
   setEnergy,
+  setFloorChip,
   setHand,
+  setHandDeckLabel,
+  setHandNote,
+  setTerrainChip,
   setIntegrity,
+  setOverlaySummary,
+  setOverlayCoda,
+  clearOverlayScore,
+  setOverlayScore,
+  setOverwatchChip,
+  setPileReadout,
+  setCrusadePlate,
+  setPriestStatus,
+  setRelics,
   setRewardCards,
   setMessage,
+  setObjective,
+  setStanceChip,
+  setTurnBanner,
+  hideTip,
   showDeckViewer,
+  combatBannerLabel,
+  UI_SCALE_MIN,
+  applyUiScale,
+  fusionReady,
+  hoverIntentHint,
+  refitHandCards,
+  uiScaleFor,
+  type CodexDetail,
+  type CombatBannerLabel,
+  type BossPlateView,
+  type RewardChoice,
   type HandHandlers,
+  type RejectedTile,
+  type UpgradePickerState,
 } from './ui';
+import {
+  clearTutorialPending,
+  consumeTutorialPending,
+  createTutorialController,
+  markTutorialPending,
+  parseTutorialFloor,
+  tutorialGlowTiles,
+  TUTORIAL_DECK,
+  type TutorialEventName,
+  type TutorialGlowState,
+  type TutorialHost,
+} from './tutorial';
+import {
+  CHARTER_ACT2,
+  CHARTER_ACT3,
+  CHARTER_BODY,
+  CHARTER_TITLE,
+  COMMANDER_TAUNT_F2,
+  COMMANDER_WITHDRAWAL,
+  CONCLAVE_FRAMING,
+  CONGREGATION_GREETING,
+  CRANZ_SINGS,
+  DEATH_LINE_ACT1,
+  DEATH_LINE_ACT2,
+  DEATH_LINE_ACT3,
+  FOUNDRY_ARRIVAL,
+  GENETOR_NAME,
+  VAULT_ARRIVAL,
+  VICTORY_CODA,
+  deploymentNarrative,
+} from './narrative';
 
-const MSG_SECONDS = 2.4;
+if (window.__omvBooted === true) {
+  await new Promise<void>(() => {});
+}
+window.__omvBooted = true;
 
-const WIN_TEXT = 'SANCTIFIED - THE SHRINE IS CLEARED';
-const LOSE_TEXT = 'THE OMNISSIAH CLAIMS ANOTHER SERVITOR';
+const DOOR_GRATE_SECONDS = 0.25;
+const REVEAL_RING_MS = 60;
+const MAX_REVEAL_RINGS = 8;
+const REJECT_FLASH_SECONDS = 0.45;
+const PANEL_INPUT_GRACE_MS = 400;
+const MENU_INPUT_GRACE_MS = 400;
+const MENU_GATE_HINT = 'ONE MOMENT - THE GATE IS STILL SETTLING';
+const FIZZLE_FLOAT_SECONDS = 0.8;
+const FIZZLE_FLOAT_LIFT = 30;
+const DESCEND_FADE_MS = 400;
+const ACT_RECOVERY_HEAL = 10;
+const ACT_RECOVERY_MESSAGE = 'THE MACHINE-SPIRIT TENDS YOUR HULL - TEN INTEGRITY RENEWED';
+const EARLY_DESCENT_PARTS = 10;
+const EARLY_DESCENT_LABEL =
+  'DESCEND EARLY - SKIP THE LAST CHAMBER (10 PARTS) - KEEP YOUR CURRENT INTEGRITY';
+const EARLY_DESCENT_STANDING =
+  `THE DESCENT OPENS FOR A TITHE OF ${EARLY_DESCENT_PARTS} PARTS - ONE CHAMBER'S SPOILS STAY IN THE TOMB`;
+const EARLY_DESCENT_SEALED_LABEL = 'DESCEND EARLY - SEALED BY THE ARENA BENEATH';
+const EARLY_DESCENT_SEALED_MESSAGE = 'THE EARLY DESCENT IS SEALED - THE ARENA ANSWERS BENEATH';
+const SANCTUM_HEAL_LABEL = 'REJUVENATE +10 INTEGRITY';
+const SANCTUM_HEAL_WITHHELD_LABEL = 'REJUVENATE - WITHHELD BY YOUR CRUSADE';
+const SANCTUM_HEAL_SPENT_LABEL = 'REJUVENATE - THE ALTAR IS SPENT';
+const SANCTUM_HEAL_WITHHELD_MESSAGE = 'THE FORGE SANCTUM WITHHOLDS ITS REJUVENATION';
+const BARE_AUGMETICS_SANCTUM_DISCLOSURE =
+  "Accepting this crusade voids the sanctum's rejuvenation clause.";
+const SCRAMBLE_LOCK_MESSAGE = 'THE SCRAMBLE LOCKS THIS RITE - A COUNTER-SONG CAN UNWIND IT';
+const BIONIC_PLATES_HEAL = 3;
+const SANCTUM_HEAL = 10;
+const CONSOLE_PARTS = 2;
+const CONSOLE_HINT_LINE = 'A DATA CONSOLE HUMS NEARBY - STEP ON ITS TILE TO COPY THE STACK';
+const GENETOR_HEAL = 10;
+const WIN_TEXT = 'TOMB CLEARED - THE OMNISSIAH IS PLEASED';
+const DEATH_LINES: Record<1 | 2 | 3, string> = {
+  1: DEATH_LINE_ACT1,
+  2: DEATH_LINE_ACT2,
+  3: DEATH_LINE_ACT3,
+};
+const WAIT_BUSY_MESSAGE = 'WAIT FOR THE ACTION TO RESOLVE';
+const EXPLORE_MOVE_HINT = 'CLICK A TILE TO MARCH';
+const RESUME_GATE_MESSAGE = 'A RUN SLEEPS - RESUME OR ABANDON IT';
+const NOTHING_TO_ABANDON_MESSAGE = 'NOTHING SLEEPS - THERE IS NO RUN TO ABANDON';
+const NO_ESCAPE_MESSAGE = 'NO ESCAPE - EVERY STEP IS COVERED';
+const DESCEND_IN_PROGRESS_MESSAGE = 'THE DESCEND IS ALREADY UNDERWAY';
+const INTEGRITY_WHOLE_MESSAGE = 'INTEGRITY ALREADY WHOLE';
+const EMPTY_DECK_MESSAGE = 'THE DECK IS SPENT - NO RITES TO PLAY';
+const FINAL_FLOOR = ACTS[ACTS.length - 1]!.floors[ACTS[ACTS.length - 1]!.floors.length - 1]!;
+const COMMANDER_NAME = ENEMY_TYPES['xv8-crisis-suit'].name.toUpperCase();
+const COMMANDER_GREETING = `THE ${COMMANDER_NAME} ANSWERS YOUR TRESPASS - DOORS SEALED`;
+const COMMANDER_SUPREME_GREETING = `THE ${BOSS_VARIANT_NAMES.supreme} ANSWERS YOUR TRESPASS - ITS VOLLEYS CYCLE AND TWO ESCORTS ANSWER ITS WOUNDS - DOORS SEALED`;
+const COMMANDER_ARRIVAL = "A T'AU DROP SHIP BURNS THROUGH THE TOMBS";
+const COMMANDER_OBJECTIVE = `SLAY THE ${COMMANDER_NAME}`;
+const COMMANDER_REWARD_TITLE = `SPOILS OF THE ${COMMANDER_NAME}`;
+const SENTINEL_REWARD_TITLE = 'SPOILS OF THE TOMB SENTINEL';
+const CONGREGATION_OBJECTIVE = 'SLAY THE CONGREGATION CORE';
 const SPAWN = { x: 6, y: 4 };
+const TUTORIAL_OBJECTIVE = 'TRAINING FLOOR - LEARN THE RITES';
+
+type Mode = 'explore' | 'combat' | 'reward' | 'sanctum' | 'won' | 'lost';
+
+interface GameState {
+  run: RunState;
+  floor: DungeonFloor;
+  floorNumber: number;
+  playerGrid: GridPos;
+  playerHp: number;
+  explored: string[];
+  revealed: Map<string, number>;
+  doorsOpen: boolean;
+  activeFight: CombatState | null;
+  mode: Mode;
+  sanctumHealed: boolean;
+  sanctumClaimed: boolean;
+  usedShrines: string[];
+  usedConclaves: string[];
+  consoleIntel: boolean;
+  scanArmed: boolean;
+  tauIncursionSeen: boolean;
+  shrinePrimerSeen: boolean;
+  hazardPrimerSeen: boolean;
+  statusPrimerSeen: boolean;
+  stancePrimerSeen: boolean;
+  sanctumPrimerSeen: boolean;
+  tauPrimerSeen: boolean;
+  crusadeDeclined: boolean;
+  rngState: number;
+  pendingReward: PendingRewardData | null;
+}
 
 const DIRS8: ReadonlyArray<readonly [number, number]> = [
   [1, 0], [-1, 0], [0, 1], [0, -1],
   [1, 1], [1, -1], [-1, 1], [-1, -1],
 ];
+
+function mulberryValue(state: number): number {
+  let t = state;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function runRng(): number {
+  game.rngState = (game.rngState + 0x6d2b79f5) | 0;
+  return mulberryValue(game.rngState);
+}
+
+function roomFightRng(room: Room): () => number {
+  let state = room.packSeed ?? 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    return mulberryValue(state);
+  };
+}
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -72,45 +431,10 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-function enemyPlacements(): { typeId: EnemyTypeId; pos: GridPos }[] {
+function demoEnemyPlacements(): { typeId: EnemyTypeId; pos: GridPos }[] {
   return makeDemoUnits()
     .filter((u) => u.typeId !== 'techpriest')
     .map((u) => ({ typeId: u.typeId as EnemyTypeId, pos: { ...u.pos } }));
-}
-
-let run: RunState = createRun();
-
-function freshState(): CombatState {
-  return drawCards(
-    createCombat(makeDemoBoard(), SPAWN, enemyPlacements(), run.deck),
-    Math.random,
-  );
-}
-
-function computePaths(state: CombatState): Map<string, GridPos[]> {
-  const occupied = new Set(
-    [
-      ...[state.player, ...state.enemies].filter((f) => f.hp > 0),
-      ...state.turrets,
-    ].map((f) => tileKey(f.pos.x, f.pos.y)),
-  );
-  const start = tileKey(state.player.pos.x, state.player.pos.y);
-  const paths = new Map<string, GridPos[]>([[start, []]]);
-  const queue: Array<{ pos: GridPos; path: GridPos[] }> = [{ pos: { ...state.player.pos }, path: [] }];
-  while (queue.length > 0) {
-    const node = queue.shift()!;
-    if (node.path.length >= MOVE_RANGE) continue;
-    for (const [dx, dy] of DIRS8) {
-      const next: GridPos = { x: node.pos.x + dx, y: node.pos.y + dy };
-      const key = tileKey(next.x, next.y);
-      if (paths.has(key) || isBlocked(state.board, next.x, next.y) || occupied.has(key)) continue;
-      const path = [...node.path, next];
-      paths.set(key, path);
-      queue.push({ pos: next, path });
-    }
-  }
-  paths.delete(start);
-  return paths;
 }
 
 const canvas = requireElement<HTMLCanvasElement>('board');
@@ -122,533 +446,224 @@ const threatButton = requireElement<HTMLButtonElement>('threat-toggle');
 const endTurnButton = requireElement<HTMLButtonElement>('end-turn');
 const confirmButton = requireElement<HTMLButtonElement>('confirm');
 const cancelButton = requireElement<HTMLButtonElement>('cancel');
+const railWest = requireElement<HTMLElement>('rail-west');
+const railEast = requireElement<HTMLElement>('rail-east');
+const railLeft = requireElement<HTMLElement>('rail-left');
 const overlay = requireElement<HTMLElement>('overlay');
 const overlayText = requireElement<HTMLElement>('overlay-text');
+const overlaySummary = requireElement<HTMLElement>('overlay-summary');
 const restartButton = requireElement<HTMLButtonElement>('restart');
+const historyToggle = requireElement<HTMLButtonElement>('history-toggle');
+const historyPanel = requireElement<HTMLElement>('history');
+const historyRows = requireElement<HTMLElement>('history-rows');
+const historyClose = requireElement<HTMLButtonElement>('history-close');
 const rewardPanel = requireElement<HTMLElement>('reward');
-const rewardDeck = requireElement<HTMLElement>('reward-deck');
 const declineButton = requireElement<HTMLButtonElement>('decline');
+const deckViewerPanel = requireElement<HTMLElement>('deck-viewer');
 const deckViewerClose = requireElement<HTMLButtonElement>('deck-viewer-close');
+const sanctumPanel = requireElement<HTMLElement>('sanctum');
+const sanctumIntegrity = requireElement<HTMLElement>('sanctum-integrity');
+const sanctumHealButton = requireElement<HTMLButtonElement>('sanctum-heal');
+const sanctumReclaimButton = requireElement<HTMLButtonElement>('sanctum-reclaim');
+const sanctumDescendButton = requireElement<HTMLButtonElement>('sanctum-descend');
+const sanctumLeaveButton = requireElement<HTMLButtonElement>('sanctum-leave');
+const sanctumActions = requireElement<HTMLElement>('sanctum-actions');
+const sanctumPicker = requireElement<HTMLElement>('sanctum-picker');
+const sanctumDeckList = requireElement<HTMLElement>('sanctum-deck-list');
+const sanctumPreview = requireElement<HTMLElement>('sanctum-preview');
+const sanctumPickActions = requireElement<HTMLElement>('sanctum-pick-actions');
+const shrinePanel = requireElement<HTMLElement>('shrine');
+const shrineDeckList = requireElement<HTMLElement>('shrine-deck-list');
+const shrinePurgeList = requireElement<HTMLElement>('shrine-purge-list');
+const shrinePreview = requireElement<HTMLElement>('shrine-preview');
+const shrinePickActions = requireElement<HTMLElement>('shrine-pick-actions');
+const rewardTitle = requireElement<HTMLElement>('reward-title');
+const startOverlay = requireElement<HTMLElement>('start-overlay');
+const startOverlayRun = requireElement<HTMLElement>('start-overlay-run');
+const resumeButton = requireElement<HTMLButtonElement>('resume-run');
+const abandonButton = requireElement<HTMLButtonElement>('abandon-run');
+const optionsToggle = requireElement<HTMLButtonElement>('options-toggle');
+const optionsPanel = requireElement<HTMLElement>('options');
+const optionsClose = requireElement<HTMLButtonElement>('options-close');
+const volumeSlider = requireElement<HTMLInputElement>('options-volume');
+const volumeValue = requireElement<HTMLElement>('options-volume-value');
+const reducedMotionBox = requireElement<HTMLInputElement>('options-reduced-motion');
+const colorblindBox = requireElement<HTMLInputElement>('options-colorblind');
+const codexToggle = requireElement<HTMLButtonElement>('codex-toggle');
+const codexPanel = requireElement<HTMLElement>('codex');
+const codexClose = requireElement<HTMLButtonElement>('codex-close');
+const codexIndex = requireElement<HTMLElement>('codex-index');
+const codexDetail = requireElement<HTMLElement>('codex-detail');
+const newGameOverlay = requireElement<HTMLElement>('new-game');
+const newGameTrainingNote = requireElement<HTMLElement>('new-game-training-note');
+const charterOverlay = requireElement<HTMLElement>('charter');
+const topUnit = requireElement<HTMLElement>('top-unit');
+const handBar = requireElement<HTMLElement>('hand');
+const charterTitle = requireElement<HTMLElement>('charter-title');
+const charterBody = requireElement<HTMLElement>('charter-body');
+const charterAccept = requireElement<HTMLButtonElement>('charter-accept');
+const CHARTER_ACCEPT_LABEL = 'BEGIN THE DESCENT';
+const CRUSADE_DECLINE_LABEL = 'DECLINE';
+const crusadeDecline = document.createElement('button');
+crusadeDecline.type = 'button';
+crusadeDecline.id = 'crusade-decline';
+crusadeDecline.textContent = CRUSADE_DECLINE_LABEL;
+const beginTrainingButton = requireElement<HTMLButtonElement>('begin-training');
+const directDeploymentButton = requireElement<HTMLButtonElement>('direct-deployment');
+const newGameDeclineButton = requireElement<HTMLButtonElement>('new-game-decline');
+const newGameActions = requireElement<HTMLElement>('new-game-actions');
+const replayTutorialButton = requireElement<HTMLButtonElement>('options-replay-tutorial');
+const tutorialConfirmPanel = requireElement<HTMLElement>('tutorial-confirm');
+const tutorialConfirmAccept = requireElement<HTMLButtonElement>('tutorial-confirm-accept');
+const tutorialConfirmCancel = requireElement<HTMLButtonElement>('tutorial-confirm-cancel');
 
 const camera: Camera = { x: 0, y: 0 };
+
+let boardZoom = 1;
+const zoomFocal: Point = { x: 0, y: 0 };
+
+function boardPoint(canvasX: number, canvasY: number): Point {
+  return boardFromScreen({ x: canvasX, y: canvasY }, boardZoom, zoomFocal, camera);
+}
+
+function screenPoint(boardX: number, boardY: number): Point {
+  return screenFromBoard({ x: boardX, y: boardY }, boardZoom, zoomFocal, camera);
+}
+
+const PAN_DRAG_THRESHOLD_PX = 6;
+const PAN_RESET_EASE = 0.22;
+const PRIEST_CENTER_BIAS = 0.44;
+const FIGHT_FRAME_TOP_PX = 84;
+let fightFrameMinFootY: number | null = null;
+const panOffset = { x: 0, y: 0 };
+let panPress: { id: number; startX: number; startY: number; lastX: number; lastY: number } | null = null;
+let panGesture = false;
+let panReturnPending = false;
 let background: HTMLCanvasElement;
 
 function fitCamera(): void {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  if (canvas.width === w && canvas.height === h) return;
-  canvas.width = w;
-  canvas.height = h;
-  background = createBackground(w, h);
-  const cols = state.board[0]?.length ?? 0;
-  const rows = state.board.length;
-  const center = toScreen({ x: (cols - 1) / 2, y: (rows - 1) / 2 });
-  camera.x = w / 2 - center.x;
-  camera.y = h / 2 - center.y;
+  const pw = Math.round(w * window.devicePixelRatio);
+  const ph = Math.round(h * window.devicePixelRatio);
+  if (canvas.width === pw && canvas.height === ph) return;
+  canvas.width = pw;
+  canvas.height = ph;
+  background = createBackground(pw, ph);
+}
+
+let appliedUiScale = 0;
+let autoCollapsedAtFloor = false;
+
+function trackUiScale(): void {
+  const scale = uiScaleFor(window.innerWidth, window.innerHeight);
+  if (scale !== appliedUiScale) {
+    appliedUiScale = scale;
+    applyUiScale(window.innerWidth, window.innerHeight);
+    refitHandCards();
+  }
+  if (scale === UI_SCALE_MIN && !autoCollapsedAtFloor) {
+    autoCollapsedAtFloor = true;
+    setPanelsCollapsed(true);
+  } else if (scale > UI_SCALE_MIN) {
+    autoCollapsedAtFloor = false;
+  }
 }
 
 function resize(): void {
   fitCamera();
+  trackUiScale();
 }
 
-let state: CombatState = freshState();
+document.fonts.ready.then(() => refitHandCards());
+installGlossaryHover();
+
+let game: GameState;
+let explore: CombatState;
 const presenter = new Presenter();
-presenter.snap(state);
 
-let selectedCard: string | null = null;
+let selectedSlot: number | null = null;
 let pending: PendingAction | null = null;
-let confirmedOnce = false;
 let paths = new Map<string, GridPos[]>();
+let explorePaths = new Map<string, GridPos[]>();
 let threat = new Map<string, number>();
-let showThreat = false;
-let msgTimer = 0;
-
-function cardDef(id: string): CardDef {
-  const def = CARDS.find((c) => c.id === id);
-  if (!def) throw new Error(`unknown card ${id}`);
-  return def;
+let showThreat: boolean | null = null;
+let floorTints: TileTint[] = [];
+let floorDecals: Map<string, DecalKind> = new Map();
+let tileLayerVersion = 0;
+function invalidateTileLayer(): void {
+  tileLayerVersion++;
 }
+let stateVersion = 0;
+let demoFight = false;
+let doorGrates: { key: string; age: number }[] = [];
+let rejectedClicks: RejectedTile[] = [];
+let descending = false;
+let pendingTransitionLine: string | null = null;
+const messages = new MessageStack();
+let lastMessage: string | null = null;
+let reclaimCard: string | null = null;
+let reclaimKind: UpgradeKind | null = null;
+let reclaimFusing = false;
+let reclaimFusionFirst: string | null = null;
+let shrineKey: string | null = null;
+let pendingPurgeCard: string | null = null;
+let shrineOpenedAt = Number.NEGATIVE_INFINITY;
+let crusadeOfferedAt = Number.NEGATIVE_INFINITY;
+let menuGateArmedAt = Number.NEGATIVE_INFINITY;
+let boardCloseGraceUntil = Number.NEGATIVE_INFINITY;
+let options = loadOptions(localStorage);
+const audio = new AudioEngine(
+  { createContext: () => new AudioContext() },
+  options.masterVolume / 100,
+);
+presenter.onCue = (cue) => audio.play(cue);
 
-function handCards(): CardDef[] {
-  return state.hand.map(cardDef);
-}
-
-function canAct(): boolean {
-  return state.turn === 'player'
-    && !presenter.busy
-    && overlay.classList.contains('hidden')
-    && rewardPanel.classList.contains('hidden');
-}
-
-function refreshHud(): void {
-  setEnergy(state.energy, ENERGY_PER_TURN);
-  setIntegrity(state.player.hp, PLAYER_MAX_HP, state.player.armor);
-  paths = computePaths(state);
-  threat = computeThreatCounts(state);
-  setHand(handCards(), state.energy, selectedCard, canvas, handHandlers);
-}
-
-function say(text: string): void {
-  setMessage(text);
-  window.clearTimeout(msgTimer);
-  if (text) msgTimer = window.setTimeout(() => setMessage(''), MSG_SECONDS * 1000);
-}
-
-function refreshPendingUi(): void {
-  confirmButton.disabled = pending === null;
-  cancelButton.disabled = pending === null;
-  endTurnButton.disabled = pending !== null;
-  window.clearTimeout(msgTimer);
-  setMessage(pending
-    ? pendingStatus(pending, (id) => cardDef(id).name, !confirmedOnce)
-    : '');
-}
-
-function clearPending(): void {
-  pending = null;
-  refreshPendingUi();
-}
-
-function stageMove(path: GridPos[]): void {
-  pending = { kind: 'move', path };
-  refreshPendingUi();
-}
-
-function stageCast(
-  cardId: string,
-  targetUnitId: string | null,
-  targetTile: GridPos | null,
-): void {
-  pending = { kind: 'cast', cardId, targetUnitId, targetTile };
-  selectedCard = cardId;
-  refreshPendingUi();
-}
-
-function cancelPending(text = ''): void {
-  if (!pending) return;
-  clearPending();
-  selectedCard = null;
-  refreshHud();
-  say(text);
-}
-
-function confirmPending(): void {
-  if (!pending || !canAct()) return;
-  const action = pending;
-  if (!canConfirm(action, state.energy, action.kind === 'cast' ? CARDS.find((c) => c.id === action.cardId) : undefined)) {
-    cancelPending('NOT ENOUGH ENERGY');
-    return;
+function tileStatusLine(x: number, y: number): string | null {
+  const vs = viewState();
+  const key = tileKey(x, y);
+  const tile = vs.board[y]?.[x];
+  if (tile === 'hazard') {
+    return 'Hazard terrain: 2 damage, armor ignored - each machine takes it as its turn begins; the priest takes it when his turn ends here.';
   }
-  confirmedOnce = true;
-  clearPending();
-  if (action.kind === 'move') {
-    const next = movePlayer(state, action.path);
-    if (next === state) {
-      refreshHud();
-      return;
+  if (vs.timedHazards.some((h) => h.tile === key)) {
+    return 'Phosphor burn: 2 damage, armor ignored - each machine takes it as its turn begins; the priest takes it when his turn ends here. The tile reverts to floor after two enemy turns.';
+  }
+  if (vs.sanctified.includes(key)) {
+    return `Sanctified ground: rites cast from here deal +${SANCTIFIED_BONUS} damage.`;
+  }
+  if (vs.gravWell && vs.gravWell.turnsLeft > 0 && gravWellTiles(vs.gravWell.center).has(key)) {
+    return 'Grav-well: enemies inside the radius cannot end their move outside while it holds; enemies beyond it close the distance but may still end their move outside.';
+  }
+  if (tile === 'shrine') {
+    return game.usedShrines.includes(key)
+      ? 'The shrine sleeps: its one rite has been spent.'
+      : 'Shrine: one rite - sanctify, tune, purge, or unify two card copies into one litany.';
+  }
+  if (tile === 'console') {
+    return game.consoleIntel
+      ? 'Console: one-shot intel - the next fight starts scanned.'
+      : 'Console: its protocols are already reclaimed.';
+  }
+  if (tile === 'vent') {
+    return ventArmed(vs.turnCount)
+      ? 'Reactor vent ARMED: 2 damage to a machine activating here - armor ignored; the priest takes the burn when his turn ends here.'
+      : 'Reactor vent vented: dormant until the next armed turn.';
+  }
+  if (tile === 'datastack') {
+    return game.consoleIntel
+      ? 'Archive stack: one-shot intel - the next fight starts scanned - and 2 parts. Step adjacent.'
+      : 'Archive stack: its protocols are already reclaimed.';
+  }
+  if (enemyAt({ x, y })) return hoverIntentHint();
+  const room = roomAt(game.floor, { x, y });
+  if (room?.type === 'exit') {
+    const standing = unclearedCombatChambers();
+    if (standing === 0) return 'The descent is open: cross this vault to leave the floor.';
+    if (standing === 1) {
+      return `One chamber stands: the sanctum offers an early descent for ${EARLY_DESCENT_PARTS} parts.`;
     }
-    state = next;
-    setEnergy(state.energy, ENERGY_PER_TURN);
-    paths = new Map();
-    presenter.play([{ type: 'move', unitId: 'player', path: action.path }], state, {}, afterAction);
-    return;
+    return 'The exit vault: the descent opens when every combat chamber falls.';
   }
-  selectedCard = null;
-  cast(action.cardId, action.targetUnitId, action.targetTile);
+  return null;
 }
-
-function showOverlay(text: string): void {
-  overlayText.textContent = text;
-  overlay.classList.remove('hidden');
-}
-
-function showEndOverlay(): void {
-  if (state.turn === 'won') {
-    showOverlay(WIN_TEXT);
-    restartButton.textContent = 'CLAIM THE SPOILS';
-  } else if (state.turn === 'lost') {
-    showOverlay(LOSE_TEXT);
-    restartButton.textContent = 'BEGIN AGAIN';
-  }
-}
-
-function afterAction(): void {
-  refreshHud();
-  showEndOverlay();
-}
-
-function enemyAt(g: GridPos) {
-  return state.enemies.find((e) => e.hp > 0 && e.pos.x === g.x && e.pos.y === g.y);
-}
-
-function intentView(): IntentView | null {
-  if (!hoverGrid || state.turn !== 'player') return null;
-  const enemy = enemyAt(hoverGrid);
-  if (!enemy) return null;
-  const plan = planEnemyTurn(state, enemy);
-  return {
-    path: plan.movePath,
-    destination: plan.movePath.length > 0 ? plan.movePath[plan.movePath.length - 1]! : null,
-    target: plan.attackTarget ? { ...state.player.pos } : null,
-    strong: state.scannedTurns > 0,
-  };
-}
-
-function invalidCast(text: string): void {
-  flashEnergy();
-  say(text);
-}
-
-function cast(cardId: string, targetUnitId: string | null, targetTile: GridPos | null): void {
-  if (state.energy < cardDef(cardId).cost) {
-    invalidCast('NOT ENOUGH ENERGY');
-    return;
-  }
-  const result = castRite(state, cardId, targetUnitId, targetTile, Math.random);
-  if (result.state === state) {
-    selectedCard = null;
-    invalidCast(castHint(cardId));
-    refreshHud();
-    return;
-  }
-  state = result.state;
-  selectedCard = null;
-  refreshHud();
-  const effect = cardDef(cardId).effect;
-  const opts = effect.kind === 'damage' && effect.shape === 'single' && effect.los
-    ? { projectile: true }
-    : effect.kind === 'damage' && effect.shape === 'arc1'
-      ? { ring: true }
-      : { priestGlowColor: BRASS };
-  presenter.play(result.events, state, opts, afterAction);
-}
-
-function enemySpriteGridAt(canvasX: number, canvasY: number): GridPos | null {
-  let best: { pos: GridPos; footY: number } | null = null;
-  for (const enemy of state.enemies) {
-    if (enemy.hp <= 0) continue;
-    const typeId = enemy.typeId as EnemyTypeId;
-    const foot = tileFoot(state.board, enemy.pos, ENEMY_TYPES[typeId].footOffset);
-    const rect = enemyHitRect(typeId, foot.x + camera.x, foot.y + camera.y);
-    if (
-      canvasX < rect.left || canvasX > rect.right
-      || canvasY < rect.top || canvasY > rect.bottom
-    ) continue;
-    if (!best || foot.y > best.footY) best = { pos: { ...enemy.pos }, footY: foot.y };
-  }
-  return best?.pos ?? null;
-}
-
-function attemptCast(cardId: string, g: GridPos, fromDrop: boolean): void {
-  const decision = resolveCastClick(state, cardId, g);
-  if (decision.action === 'stage') {
-    stageCast (cardId, decision.targetUnitId, decision.targetTile);
-    return;
-  }
-  invalidCast(castHint(cardId));
-  if (!fromDrop) {
-    selectedCard = null;
-    refreshHud();
-  }
-}
-
-canvas.addEventListener('pointerdown', (e) => {
-  const rect = canvas.getBoundingClientRect();
-  const g = toGrid({
-    x: e.clientX - rect.left - camera.x,
-    y: e.clientY - rect.top - camera.y,
-  });
-  if (!canAct() || blocksNewAction(pending)) return;
-  if (selectedCard) {
-    const spriteGrid = enemySpriteGridAt(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-    );
-    attemptCast(selectedCard, spriteGrid ?? g, false);
-    return;
-  }
-  const path = paths.get(tileKey(g.x, g.y));
-  if (!path) return;
-  if (path.length > state.energy) {
-    invalidCast('NOT ENOUGH ENERGY');
-    return;
-  }
-  stageMove(path);
-});
-
-let hoverGrid: GridPos | null = null;
-
-canvas.addEventListener('pointermove', (e) => {
-  const rect = canvas.getBoundingClientRect();
-  hoverGrid = toGrid({
-    x: e.clientX - rect.left - camera.x,
-    y: e.clientY - rect.top - camera.y,
-  });
-});
-
-canvas.addEventListener('pointerleave', () => {
-  hoverGrid = null;
-});
-
-const handHandlers: HandHandlers = {
-  canBegin() {
-    return canAct() && !blocksNewAction(pending);
-  },
-  onLift(cardId) {
-    if (!canAct() || blocksNewAction(pending)) return;
-    selectedCard = cardId;
-  },
-  onLand(cardId) {
-    if (pending?.kind === 'cast' && pending.cardId === cardId) return;
-    if (selectedCard === cardId) {
-      selectedCard = null;
-      refreshHud();
-    }
-  },
-  onDrop(cardId, canvasX, canvasY) {
-    if (!canAct() || blocksNewAction(pending)) return;
-    const spriteGrid = enemySpriteGridAt(canvasX, canvasY);
-    attemptCast(
-      cardId,
-      spriteGrid ?? toGrid({ x: canvasX - camera.x, y: canvasY - camera.y }),
-      true,
-    );
-  },
-  onSelect(cardId) {
-    if (!canAct() || blocksNewAction(pending)) return;
-    selectedCard = selectedCard === cardId ? null : cardId;
-    refreshHud();
-  },
-};
-
-endTurnButton.addEventListener('click', () => {
-  if (!canAct() || blocksNewAction(pending)) return;
-  selectedCard = null;
-  say('');
-  const ended = endPlayerTurn(state);
-  state = ended.state;
-  setIntegrity(state.player.hp, PLAYER_MAX_HP, state.player.armor);
-  paths = new Map();
-  if (state.turn === 'lost') {
-    presenter.play(ended.events, state, {}, () => {
-      refreshHud();
-      showEndOverlay();
-    });
-    return;
-  }
-  const result = enemyTurn(state, Math.random);
-  state = result.state;
-  presenter.play([...ended.events, ...result.events], state, {}, () => {
-    if (state.turn !== 'player') {
-      refreshHud();
-      showEndOverlay();
-      return;
-    }
-    state = drawCards(state, Math.random);
-    refreshHud();
-  });
-});
-
-threatButton.addEventListener('click', () => {
-  showThreat = !showThreat;
-  threatButton.textContent = showThreat ? 'THREAT: ON' : 'THREAT: OFF';
-});
-
-confirmButton.addEventListener('click', () => confirmPending());
-cancelButton.addEventListener('click', () => cancelPending());
-
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') cancelPending();
-  else if (e.key === 'Enter') confirmPending();
-});
-
-function startNextFight(): void {
-  state = freshState();
-  selectedCard = null;
-  clearPending();
-  presenter.reset(state);
-  overlay.classList.add('hidden');
-  rewardPanel.classList.add('hidden');
-  restartButton.textContent = 'BEGIN AGAIN';
-  say('');
-  refreshHud();
-}
-
-restartButton.addEventListener('click', () => {
-  if (state.turn === 'won') {
-    run = recordWin(run);
-    overlay.classList.add('hidden');
-    openRewards();
-    return;
-  }
-  run = createRun();
-  startNextFight();
-});
-
-function openRewards(): void {
-  setDeckLabel(run.deck.length, DECK_CAP);
-  const rolled = rollRewards(run.deck, doctrineHints(run.deck), Math.random);
-  if (rolled.length === 0) {
-    startNextFight();
-    say('DECK AT CAP - THE FORGE OFFERS NOTHING');
-    return;
-  }
-  setRewardCards(
-    rolled.map((id) => ({
-      card: cardDef(id),
-      doctrine: DOCTRINES[id] ?? null,
-    })),
-    {
-      onTake(cardId) {
-        run = addReward(run, cardId);
-        startNextFight();
-      },
-      onDecline() {
-        startNextFight();
-      },
-    },
-  );
-  rewardPanel.classList.remove('hidden');
-}
-
-declineButton.addEventListener('click', () => {
-  if (rewardPanel.classList.contains('hidden')) return;
-  startNextFight();
-});
-
-rewardDeck.addEventListener('click', () => {
-  setDeckViewer(run.deck);
-  showDeckViewer(true);
-});
-
-deckViewerClose.addEventListener('click', () => showDeckViewer(false));
-
-resize();
-window.addEventListener('resize', resize);
-new ResizeObserver(fitCamera).observe(canvas);
-await Promise.all([loadRig(), loadEnemyArt(), loadTurretArt(), loadBoardTextures()]);
-refreshHud();
-
-let last = performance.now();
-
-function frame(now: number): void {
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
-
-  presenter.update(dt, state.board);
-  const scanned = state.scannedTurns > 0;
-  const targets: CastTargeting = selectedCard
-    ? castTargeting(state, selectedCard)
-    : { tiles: new Set(), enemies: new Set() };
-  const fx = presenter.effects();
-  const scene: Scene = {
-    board: state.board,
-    threat,
-    showThreat: showThreat || scanned,
-    reachable: selectedCard || presenter.busy ? new Set() : new Set(paths.keys()),
-    units: presenter.unitViews(state, scanned),
-    turrets: state.turrets.map((t) => t.pos),
-    sanctified: new Set(state.sanctified),
-    targetTiles: targets.tiles,
-    targetEnemies: targets.enemies,
-    intent: intentView(),
-    pendingPath: pending?.kind === 'move' ? pending.path : null,
-    floaters: fx.floaters,
-    projectile: fx.projectile,
-    ring: fx.ring,
-    glows: fx.glows,
-  };
-
-  drawScene(ctx, scene, camera, background);
-  requestAnimationFrame(frame);
-}
-
-interface OmvTestHook {
-  load(setup: {
-    deck: string[];
-    hand: string[];
-    energy?: number;
-    hp?: number;
-    armor?: number;
-    facing?: number;
-    placements?: { typeId: EnemyTypeId; pos: GridPos }[];
-  }): void;
-  give(cardId: string): void;
-  rewards(): void;
-  read(): unknown;
-}
-
-declare global {
-  interface Window {
-    __omvTest?: OmvTestHook;
-  }
-}
-
-window.__omvTest = {
-  load(setup) {
-    const combat = createCombat(
-      makeDemoBoard(),
-      SPAWN,
-      setup.placements ?? enemyPlacements(),
-      setup.deck,
-    );
-    combat.hand = [...setup.hand];
-    combat.energy = setup.energy ?? ENERGY_PER_TURN;
-    combat.player.hp = setup.hp ?? PLAYER_MAX_HP;
-    combat.player.armor = setup.armor ?? 0;
-    combat.player.facing = (setup.facing ?? 0) as CombatState['player']['facing'];
-    state = combat;
-    selectedCard = null;
-    clearPending();
-    presenter.reset(state);
-    refreshHud();
-  },
-  give(cardId: string) {
-    state.hand.push(cardId);
-    refreshHud();
-  },
-  rewards() {
-    openRewards();
-  },
-  read() {
-    return {
-      busy: presenter.busy,
-      turn: state.turn,
-      turnCount: state.turnCount,
-      energy: state.energy,
-      hp: state.player.hp,
-      armor: state.player.armor,
-      facing: state.player.facing,
-      playerPos: { ...state.player.pos },
-      hand: [...state.hand],
-      deck: [...state.deck],
-      discard: [...state.discard],
-      runDeck: [...run.deck],
-      fightsWon: run.fightsWon,
-      sanctified: [...state.sanctified],
-      stasisNext: state.stasisNext,
-      threatCount: computeThreatCounts(state).size,
-      threatCounts: Object.fromEntries(computeThreatCounts(state)),
-      scannedTurns: state.scannedTurns,
-      enemies: state.enemies.map((e) => ({ id: e.id, hp: e.hp, pos: e.pos, facing: e.facing })),
-      turrets: state.turrets.map((t) => ({ id: t.id, pos: t.pos })),
-      rewardHidden: rewardPanel.classList.contains('hidden'),
-      overlayText: overlay.classList.contains('hidden') ? null : overlayText.textContent,
-      pending: pending === null
-        ? null
-        : {
-            kind: pending.kind,
-            path: pending.kind === 'move' ? pending.path : null,
-            cardId: pending.kind === 'cast' ? pending.cardId : null,
-            targetUnitId: pending.kind === 'cast' ? pending.targetUnitId : null,
-            targetTile: pending.kind === 'cast' ? pending.targetTile : null,
-          },
-      message: document.getElementById('msg')?.textContent ?? null,
-      confirmDisabled: confirmButton.disabled,
-      cancelDisabled: cancelButton.disabled,
-      endTurnDisabled: endTurnButton.disabled,
-      selectedCard,
-    };
-  },
-};
-requestAnimationFrame(frame);
