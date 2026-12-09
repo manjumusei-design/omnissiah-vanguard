@@ -1397,3 +1397,291 @@ function startTutorialRun(): void {
   refreshHud();
   say('TRAINING FLOOR - THE OMNISSIAH OBSERVES');
 }
+
+const tutorialHost: TutorialHost = {
+  root: document.body,
+  beginTutorialRun: startTutorialRun,
+  hideParkedTip: hideTip,
+  finishTutorial: () => {
+    tutorialController = null;
+    clearTutorialPending(localStorage);
+    newRun();
+    persistSave();
+  },
+  onEvent: (handler) => {
+    tutorialEventHandler = handler;
+    return () => {
+      if (tutorialEventHandler === handler) tutorialEventHandler = null;
+    };
+  },
+  onLessonChanged: refreshThreatButton,
+};
+
+function startTutorial(): void {
+  if (tutorialController === null) tutorialController = createTutorialController(tutorialHost);
+  markTutorialPending(localStorage);
+  tutorialController.start();
+}
+
+function cardDef(id: string): CardDef {
+  const def = resolveCard(id, game.run.fusedCards);
+  if (!def) throw new Error(`unknown card ${id}`);
+  return def;
+}
+
+function handCards(): CardDef[] {
+  return viewState().hand.map(cardDef);
+}
+
+function handPrices(vs: CombatState): number[] {
+  return handCards().map((card) => riteCost(vs, card));
+}
+
+function comboKinds(vs: CombatState): readonly string[] {
+  if (comboPricingBlocked(game.run.crusade)) return [];
+  return game.mode === 'combat' ? vs.kindsCastThisTurn : [];
+}
+
+function canAct(): boolean {
+  return game.mode === 'combat'
+    && viewState().turn === 'player'
+    && !presenter.busy
+    && overlay.classList.contains('hidden')
+    && rewardPanel.classList.contains('hidden')
+    && sanctumPanel.classList.contains('hidden')
+    && shrinePanel.classList.contains('hidden')
+    && startOverlay.classList.contains('hidden')
+    && optionsPanel.classList.contains('hidden')
+    && codexPanel.classList.contains('hidden');
+}
+
+function fightLive(): boolean {
+  return game.mode === 'combat' || game.activeFight !== null;
+}
+
+function visibleEnemies(vs: CombatState): typeof vs.enemies {
+  const visible = fightVisibility(vs);
+  return vs.enemies.filter((e) => e.hp > 0 && visible.has(tileKey(e.pos.x, e.pos.y)));
+}
+
+function refreshHud(): void {
+  audio.setAmbienceIntensity(game.mode === 'combat' ? 'combat' : 'explore');
+  presenter.setRestFacing(game.mode === 'combat' ? null : 1);
+  const vs = viewState();
+  setEnergy(vs.energy, energyPerTurn(vs));
+  setIntegrity(vs.player.hp, playerMaxHp(vs), vs.player.armor);
+  audio.cueLowIntegrity(vs.player.hp / playerMaxHp(vs));
+  setPriestStatus(statusPipViews(vs.player.statuses));
+  setRelics(game.run.relics);
+  setFloorChip(game.floorNumber, game.run.floorModifier);
+  setTerrainChip(game.floor.terrain);
+  setCrusadePlate(game.run.crusade);
+  refreshPartsHud();
+  setHandDeckLabel(game.run.deck.length, DECK_CAP);
+  const combat = game.mode === 'combat';
+    if (combat) {
+      paths = computePaths(vs);
+      threat = computeThreatCounts(vs, demoFight ? undefined : visibleEnemies(vs));
+      if (vs.pendingTelegraph) {
+        for (const key of vs.pendingTelegraph.tiles) {
+          threat.set(key, Math.max(2, (threat.get(key) ?? 0) + 2));
+        }
+      }
+      setHand(handCards(), vs.energy, selectedSlot, canvas, handHandlers, game.run.upgrades, comboKinds(vs), vs.scrambledLocks, pending?.kind === 'cast' ? selectedSlot : null, handPrices(vs));
+      setHandNote(vs.hand.length === 0 && vs.deck.length === 0 && vs.discard.length === 0
+        ? EMPTY_DECK_MESSAGE
+        : null);
+    } else {
+      if (game.mode === 'explore' || game.mode === 'sanctum') explorePaths = computeExplorePaths();
+      threat = new Map();
+      setHand([], vs.energy, null, canvas, handHandlers, game.run.upgrades);
+      setHandNote(null);
+    }
+  applyPendingGate();
+  refreshThreatButton();
+  refreshCombatChrome();
+}
+
+function armedSelfCastReady(): boolean {
+  if (game.mode !== 'combat' || pending !== null || selectedSlot === null) return false;
+  const cardId = viewState().hand[selectedSlot];
+  return cardId !== undefined && isSelfCast(cardDef(cardId));
+}
+
+function currentGate(): PendingGate{
+  const gate = pendingGate(game.mode, pending);
+  if (gate.confirmDisabled && armedSelfCastReady()) return { ...gate, confirmDisabled: false };
+  return gate;
+}
+
+function applyPendingGate(): void {
+  applyGate(currentGate());
+}
+
+function applyGate(gate: PendingGate): void {
+  confirmButton.disabled = gate.confirmDisabled;
+  cancelButton.disabled = gate.cancelDisabled;
+  endTurnButton.disabled = gate.endTurnDisabled;
+  endTurnButton.classList.toggle('hidden', gate.endTurnHidden);
+  threatButton.disabled = gate.threatDisabled;
+}
+
+function armedCastLine(cardId: string): string {
+  const card = cardDef(cardId);
+  const vs = viewState();
+  const combo = comboKinds(vs).includes(card.kind);
+  const price = riteCost(vs, card);
+  const undiscounted = comboCost(effectiveCost(card, game.run), combo);
+  const discounted = !combo && price < undiscounted;
+  return armedCastStatus(card, combo || discounted ? price : null, discounted);
+}
+
+function pendingBaseMessage(): string {
+  if (!pending) return armedHintLine() ?? '';
+  if (pending.kind === 'cast' && awaitingSecondPlacement()) {
+    const card = cardDef(pending.cardId);
+    const label = needsSecondTurretTile(card) ? 'CHOOSE SECOND PLACEMENT' : 'CHOOSE SECOND TARGET';
+    return `${label} FOR ${card.name.toUpperCase()} - ${CONFIRM_HINT}`;
+  }
+  if (pending.kind === 'cast') return armedCastLine(pending.cardId);
+  return pendingStatus(pending);
+}
+
+function armedHintLine(): string | null {
+  if (game.mode !== 'combat' || selectedSlot === null) return null;
+  const cardId = viewState().hand[selectedSlot];
+  if (cardId === undefined) return null;
+  return armedCastLine(cardId);
+}
+
+function refreshPendingUi(): void {
+  applyPendingGate();
+  messages.setBase(pendingBaseMessage());
+}
+
+function clearPending(): void {
+  pending = null;
+  refreshPendingUi();
+}
+
+function stageMove(path: GridPos[]): void {
+  fightFrameMinFootY = null;
+  pending = { kind: 'move', path };
+  refreshPendingUi();
+}
+
+function stageCast(
+  slot: number,
+  cardId: string,
+  targetUnitId: string | null,
+  targetTile: GridPos | null,
+): void {
+  pending = { kind: 'cast', cardId, targetUnitId, targetTile, extraTile: null };
+  selectedSlot = slot;
+  refreshHud();
+  refreshPendingUi();
+  emitTutorial('card-staged');
+}
+
+function awaitingSecondPlacement(): boolean {
+  const action = pending;
+  if (action?.kind !== 'cast') return false;
+  const stage = nextCastStage(action, cardDef(action.cardId));
+  return stage !== null && stageClickable(viewState(), action, stage);
+}
+
+function nextCastStage(
+  action: Extract<PendingAction, { kind: 'cast' }>,
+  card: CardDef,
+): number | null {
+  const stages = cardTargetStages(card);
+  for (let i = 0; i < stages.length; i++) {
+    const need = stages[i]!;
+    const staged = i === 0
+      ? (need === 'unit' ? action.targetUnitId !== null : action.targetTile !== null)
+      : (need === 'unit' ? action.extraUnitId != null : action.extraTile != null);
+    if (!staged) return i;
+  }
+  return null;
+}
+
+function stageClickable(
+  vs: CombatState,
+  action: Extract<PendingAction, { kind: 'cast' }>,
+  stage: number,
+): boolean {
+  const targets = castStageTargeting(vs, action.cardId, stage);
+  return targets.tiles.size > 0 || targets.enemies.size > 0;
+}
+
+function cancelPending(): void {
+  if (game.mode !== 'combat') return;
+  if (pending) {
+    selectedSlot = null;
+    clearPending();
+    refreshHud();
+    return;
+  }
+  if (selectedSlot !== null) {
+    selectedSlot = null;
+    refreshHud();
+  }
+}
+
+function armSelfCast(): boolean {
+  const slot = selectedSlot;
+  if (slot === null) return false;
+  const cardId = viewState().hand[slot];
+  if (cardId === undefined || !isSelfCast(cardDef(cardId))) return false;
+  attemptCast(slot, cardId, viewState().player.pos);
+  return pending?.kind === 'cast'
+    && pending.cardId === cardId
+    && !awaitingSecondPlacement();
+}
+
+function confirmPending(): void {
+  if (!canAct()) {
+    if (presenter.busy) flashError(WAIT_BUSY_MESSAGE);
+    return;
+  }
+  if (pending === null && !armSelfCast()) return;
+  const action = pending;
+  if (action === null) return;
+  const vs = viewState();
+  const card = action.kind === 'cast' ? cardDef(action.cardId) : undefined;
+  if (action.kind === 'cast' && card) {
+    const stage = nextCastStage(action, card);
+    if (stage !== null && stageClickable(vs, action, stage)) {
+      flashError(needsSecondTurretTile(card) ? 'CHOOSE THE SECOND PLACEMENT' : 'CHOOSE THE SECOND TARGET');
+      return;
+    }
+  }
+  const priced = card ? { ...card, cost: riteCost(vs, card) } : undefined;
+  if (!canConfirm(action, vs.energy, priced)) {
+    cancelPending();
+    refuseConsumedAction('NOT ENOUGH ENERGY');
+    return;
+  }
+  audio.play('uiTick');
+  messages.clearOverride();
+  selectedSlot = null;
+  clearPending();
+  if (action.kind === 'move') {
+    const next = movePlayer(vs, action.path);
+    if (next === vs) {
+      refuseConsumedAction(stagedMoveRefusal(vs, action.path));
+      refreshHud();
+      return;
+    }
+    replaceState(next);
+    setEnergy(next.energy, energyPerTurn(next));
+    paths = new Map();
+    playerActionPlaying = true;
+    presenter.play([{ type: 'move', unitId: 'player', path: action.path }], next, {}, () => {
+      playerActionPlaying = false;
+      afterMove();
+    });
+    return;
+  }
+  cast(action.cardId, action.targetUnitId, action.targetTile, action.extraTile ?? null, action.extraUnitId ?? null);
+}
