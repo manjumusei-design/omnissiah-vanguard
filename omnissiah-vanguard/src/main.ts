@@ -2846,3 +2846,529 @@ function beginBossFight(room: Room, entry: GridPos, present: ChamberPresentation
   );
 }
 
+function beginCommanderFight(room: Room, entry: GridPos, present: ChamberPresentation = resetPresenterToFight): void {
+  const commanderPos = tauArenaBossSpawn(game.floor);
+  const supreme = bossVariantRoll(bossVariantKey(room));
+  lockChamber(
+    [
+      {
+        typeId: 'xv8-crisis-suit',
+        pos: commanderPos,
+        facing: 2,
+        commander: true,
+        variant: supreme ? 'supreme' : undefined,
+      },
+      { typeId: 'gun-drone', pos: tauArenaEscortSpawn(game.floor), facing: 2 },
+    ],
+    entry,
+    room,
+    supreme ? COMMANDER_SUPREME_GREETING : COMMANDER_GREETING,
+    commanderPos,
+    (fight) => {
+      present(fight);
+      playFightIntro(fight, 'xv8-crisis-suit');
+    },
+  );
+  appendRunLog(COMMANDER_TAUNT_F2);
+}
+
+function beginCongregationFight(room: Room, entry: GridPos, present: ChamberPresentation = resetPresenterToFight): void {
+  const corePos = congregationBossSpawn(game.floor);
+  const [satelliteLeft, satelliteRight] = congregationSatelliteSpawns(game.floor);
+  const deep = bossVariantRoll(bossVariantKey(room));
+  const satellites: { typeId: 'congregation-satellite'; pos: GridPos; facing: Facing }[] = [
+    { typeId: 'congregation-satellite', pos: satelliteLeft, facing: 2 },
+    { typeId: 'congregation-satellite', pos: satelliteRight, facing: 2 },
+  ];
+  if (deep) {
+    const below = { x: corePos.x, y: corePos.y + 4 };
+    if (game.floor.board[below.y]?.[below.x] !== 'floor') {
+      throw new Error('congregation variant without a free third satellite flank');
+    }
+    satellites.push({ typeId: 'congregation-satellite', pos: below, facing: 2 });
+  }
+  lockChamber(
+    [
+      { typeId: 'congregation-core', pos: corePos, facing: 2, variant: deep ? 'deep' : undefined },
+      ...satellites,
+    ],
+    entry,
+    room,
+    CONGREGATION_GREETING,
+    corePos,
+    (fight) => {
+      present(fight);
+      playFightIntro(fight, 'congregation-core');
+    },
+    congregationSanctumTiles(game.floor),
+  );
+  audio.play('chorusDrone');
+}
+
+function lockChamber(
+  placements: { typeId: EnemyTypeId; pos: GridPos; elite?: boolean; facing?: Facing; commander?: boolean; reprise?: boolean; variant?: BossVariant; hp?: number }[],
+  entry: GridPos,
+  room: Room,
+  greeting: string,
+  faceTarget?: GridPos,
+  present: ChamberPresentation = resetPresenterToFight,
+  seedSanctified?: readonly string[],
+): void {
+  charterAcknowledged = true;
+  fightFrameMinFootY = null;
+  charterOverlay.classList.add('hidden');
+  const fight = drawCards(
+    createCombat(
+      sealedBoard(game.floor, computeDoors(game.floor)),
+      entry,
+      placements,
+      game.run.deck,
+      game.run.relics,
+      game.playerHp,
+      game.run.upgrades,
+      game.run.fusedCards,
+      game.run.crusade,
+    ),
+    runRng,
+  );
+  fight.floorModifier = game.run.floorModifier;
+  for (const enemy of fight.enemies) {
+    if (enemy.reprise === true) enemy.hp = sentinelMaxHp(enemy);
+  }
+  if (seedSanctified !== undefined) fight.sanctified = [...seedSanctified];
+  game.activeFight = fight;
+  aimAtNearestVisibleFoe(fight, fightVisibility(fight));
+  if (faceTarget) {
+    fight.player.facing = facingFromDelta(faceTarget.x - fight.player.pos.x, faceTarget.y - fight.player.pos.y);
+  }
+  resetKillTally();
+  if (game.scanArmed) {
+    fight.scannedTurns = 99;
+    game.scanArmed = false;
+  }
+  demoFight = false;
+  game.doorsOpen = false;
+  game.mode = 'combat';
+  playerActionPlaying = false;
+  selectedSlot = null;
+  clearPending();
+  reveal(entry);
+  revealFightRoom(room, true);
+  sealDoorGrates(room);
+  audio.play('gateSlam');
+  present(fight);
+  presenter.snapFacing(fight.player.facing);
+  overlay.classList.add('hidden');
+  rewardPanel.classList.add('hidden');
+  restartButton.textContent = 'BEGIN AGAIN';
+  refreshHud();
+  if (greeting) say(greeting);
+  if (fight.scannedTurns === 99) say('THE SCAN INTEL TAKES HOLD - THE CHAMBER IS REVEALED');
+}
+
+function sealDoorGrates(room: Room): void {
+  const door = computeDoors(game.floor).find((d) => d.roomId === room.id);
+  doorGrates = door
+    ? door.tiles.map((t) => ({ key: tileKey(t.x, t.y), age: 0 }))
+    : [];
+}
+
+function fightGateTiles(): Set<string> {
+  if (demoFight || game.doorsOpen || game.activeFight === null) return EMPTY_GATE_TILES;
+  const room = roomAt(game.floor, game.activeFight.player.pos);
+  return chamberGateTiles(game.floor, room?.id ?? null, game.doorsOpen);
+}
+
+function revealFightRoom(room: Room, instant = false): void {
+  const now = performance.now();
+  for (let y = room.y; y < room.y + room.h; y++) {
+    for (let x = room.x; x < room.x + room.w; x++) {
+      const key = tileKey(x, y);
+      stampExplored(key, instant ? 0 : revealRingDelay(room.center, key), now);
+    }
+  }
+}
+
+function fightVisiblity(vs: CombatState): Set<string> {
+  const visible = computeVisibility(game.floor, vs.player.pos);
+  if (!game.activeFight) return visible;
+  const room = roomAt(game.floor, game.activeFight.player.pos);
+  if (!room) return visible;
+  for (let y = room.y; y < room.y + room.h; y++) {
+    for (let x = room.x; x < room.x + room.w; x++) {
+      visible.add(tileKey(x, y));
+    }
+  }
+  return visible;
+}
+
+function frameVisibility(vs: CombatState): Set<string> {
+  const visible = fightVisibility(vs);
+  const grid = presenter.playerGrid();
+  if (grid) {
+    for (const key of computeVisibility(game.floor, grid)) visible.add(key);
+  }
+  return visible;
+}
+
+function computePaths(state: CombatState): Map<string, GridPos[]> {
+  const occupied = new Set(
+    [
+      ...[state.player, ...state.enemies].filter((f) => f.hp > 0),
+      ...state.turrets,
+    ].map((f) => tileKey(f.pos.x, f.pos.y)),
+  );
+  const start = tileKey(state.player.pos.x, state.player.pos.y);
+  const reachable = new Map<string, GridPos[]>([[start, []]]);
+  const queue: Array<{ pos: GridPos; path: GridPos[] }> = [{ pos: { ...state.player.pos }, path: [] }];
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    if (node.path.length >= MOVE_RANGE + state.moveBonus) continue;
+    for (const [dx, dy] of DIRS8) {
+      if (!diagonalOpen((p) => !isBlocked(state.board, p.x, p.y), node.pos.x, node.pos.y, dx, dy)) continue;
+      const next: GridPos = { x: node.pos.x + dx, y: node.pos.y + dy };
+      const key = tileKey(next.x, next.y);
+      if (reachable.has(key) || isBlocked(state.board, next.x, next.y) || occupied.has(key)) continue;
+      const path = [...node.path, next];
+      reachable.set(key, path);
+      queue.push({ pos: next, path });
+    }
+  }
+  reachable.delete(start);
+  return reachable;
+}
+
+function computeExplorePaths(): Map<string, GridPos[]> {
+  const start = game.playerGrid;
+  const reachable = new Map<string, GridPos[]>();
+  const seen = new Set<string>([tileKey(start.x, start.y)]);
+  const queue: Array<{ pos: GridPos; path: GridPos[] }> = [{ pos: { ...start }, path: [] }];
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    for (const [dx, dy] of DIRS8) {
+      if (!diagonalOpen((p) => !isBlocked(game.floor.board, p.x, p.y), node.pos.x, node.pos.y, dx, dy)) continue;
+      const next: GridPos = { x: node.pos.x + dx, y: node.pos.y + dy };
+      const key = tileKey(next.x, next.y);
+      if (seen.has(key) || isBlocked(game.floor.board, next.x, next.y)) continue;
+      seen.add(key);
+      const path = [...node.path, next];
+      reachable.set(key, path);
+      queue.push({ pos: next, path });
+    }
+  }
+  return reachable;
+}
+
+function beginExploreMove(path: GridPos[]): void {
+  if (game.mode === 'sanctum') {
+    game.mode = 'explore';
+    sanctumPanel.classList.add('hidden');
+    messages.setBase('');
+  }
+  const start = { ...game.playerGrid };
+  const trimmed = path.slice(0, firstTriggerTile(path) + 1);
+  const dest = trimmed[trimmed.length - 1]!;
+  reveal(dest);
+  game.playerGrid = { ...dest };
+  explore = makeExploreState();
+  const room = combatThresholdRoom(game.floor, dest);
+  const isPathTerminal = trimmed.length === path.length;
+  messages.clearOverride();
+  messages.clearNotice();
+  presenter.play([{ type: 'move', unitId: 'player', path: trimmed }], explore, {
+    cross: room === null ? undefined : { tile: dest, onCross: () => sealAtThreshold(room, dest) },
+  }, () => arrive(dest, exitSanctumAt(start) !== null, isPathTerminal));
+}
+
+function sealAtThreshold(room: Room, entry: GridPos): void {
+  beginRoomFight(room, entry, mergePresenterToFight);
+}
+
+function enemyAt(g: GridPos) {
+  return viewState().enemies.find((e) => e.hp > 0 && e.pos.x === g.x && e.pos.y === g.y);
+}
+
+function stagedMoveRefusal(vs: CombatState, path: GridPos[]): string {
+  const blocked = path.find(
+    (step) => isBlocked(vs.board, step.x, step.y) || tileOccupied(step),
+  );
+  return blocked !== undefined && tileOccupied(blocked)
+    ? 'THE TILE IS OCCUPIED'
+    : 'NO PATH - THE WAY IS SEALED';
+}
+
+function tileOccupied(g: GridPos): boolean {
+  const vs = viewState();
+  const fighterOn = (f: { pos: GridPos; hp: number }) => f.hp > 0 && f.pos.x === g.x && f.pos.y === g.y;
+  return fighterOn(vs.player) || enemyAt(g) !== undefined
+    || vs.turrets.some((t) => t.pos.x === g.x && t.pos.y === g.y);
+}
+
+function intentView(): IntentView | null {
+  const vs = viewState();
+  if (!hoverGrid || game.mode !== 'combat' || vs.turn !== 'player') return null;
+  const enemy = enemyAt(hoverGrid);
+  if (!enemy) return null;
+  if (enemy.typeId === 'sentinel' || enemy.commander === true) return null;
+  if (enemy.typeId === 'xv8-crisis-suit' && vs.pendingTelegraph) return null;
+  const visible = fightVisibility(vs);
+  if (!visible.has(tileKey(enemy.pos.x, enemy.pos.y))) return null;
+  const plan = planEnemyTurn(vs, enemy);
+  const path = plan.movePath.filter((p) => visible.has(tileKey(p.x, p.y)));
+  return {
+    path,
+    destination: path.length > 0 ? path[path.length - 1]! : null,
+    target: plan.attackTarget ? { ...vs.player.pos } : null,
+    strong: vs.scannedTurns > 0,
+  };
+}
+
+function invalidCast(text: string): void {
+  flashEnergy();
+  flashError(text);
+}
+
+function refuseConsumedAction(text: string): void {
+  flashEnergy();
+  messages.setBase(text);
+  messages.flashError(text);
+}
+
+function castLogLine(
+  card: CardDef,
+  events: readonly CombatEvent[],
+  vs: CombatState,
+): string {
+  const name = `CAST ${card.name.toUpperCase()}`;
+  const hits: number[] = [];
+  const struck: number[] = [];
+  const soaked: number[] = [];
+  for (const event of events) {
+    if (event.type === 'attack' && event.attackerId === 'player') {
+      hits.push(event.damage);
+      struck.push(event.nominal ?? event.damage);
+      soaked.push(event.absorbed ?? 0);
+    }
+    if (event.type === 'damage' && event.unitId !== 'player') {
+      hits.push(event.amount);
+      struck.push(event.nominal ?? event.amount);
+      soaked.push(event.absorbed ?? 0);
+    }
+  }
+  const dealt = hits.reduce((sum, amount) => sum + amount, 0);
+  if (dealt === 0) {
+    if (hits.length === 0) return name;
+    const absorbed = soaked.reduce((sum, amount) => sum + amount, 0);
+    const nominal = struck.reduce((sum, amount) => sum + amount, 0);
+    const ofNominal = nominal > 0 ? ` (OF ${nominal})` : '';
+    return `${name} - 0 DAMAGE${ofNominal}${armorPlate(absorbed)}`;
+  }
+  const breakdown = hits.length > 1 ? ` (${hits.join('+')})` : '';
+  const nominal = struck.reduce((sum, amount) => sum + amount, 0);
+  const halved = nominal > dealt ? ` (OF ${nominal})` : '';
+  const sources = castHitSources(events, vs, card);
+  const suffix = sources.length > 0 ? ` - ${sources.join(' - ')}` : '';
+  return `${name} - ${dealt} DAMAGE${breakdown}${halved}${suffix}`;
+}
+
+function castHitSources(
+  events: readonly CombatEvent[],
+  vs: CombatState,
+  card: CardDef,
+): string[] {
+  const sources = damageBoostSources(vs, card);
+  const strikes = events.filter(
+    (event): event is Extract<CombatEvent, { type: 'attack' }> =>
+      event.type === 'attack' && event.attackerId === 'player',
+  );
+  if (strikes.some((strike) => strike.rear)) sources.push('REAR ARC x1.5');
+  const entropic = strikes.find((strike) => (strike.entropic ?? 0) > 0);
+  if (entropic) sources.push(`ENTROPIC +${entropic.entropic}`);
+  return sources;
+}
+
+function cast(
+  cardId: string,
+  targetUnitId: string | null,
+  targetTile: GridPos | null,
+  extraTile: GridPos | null = null,
+  extraUnitId: string | null = null,
+): { ok: boolean; error?: string } {
+  const vs = viewState();
+  if (!vs.hand.includes(cardId)) {
+    refuseConsumedAction('NOT IN HAND - THE RITE IS UNCAST');
+    return { ok: false, error: 'not-in-hand' };
+  }
+  const card = cardDef(cardId);
+  if (vs.energy < riteCost(vs, card)) {
+    refuseConsumedAction('NOT ENOUGH ENERGY');
+    return { ok: false, error: 'energy' };
+  }
+  if (healCastDoesNothing(vs, card)) {
+    refuseConsumedAction(INTEGRITY_WHOLE_MESSAGE);
+    refreshHud();
+    return { ok: false, error: 'full-integrity' };
+  }
+  const result = castRite(vs, cardId, targetUnitId, targetTile, Math.random, extraTile, extraUnitId);
+  if (result.state === vs) {
+    const targetGrid = targetTile
+      ?? (targetUnitId ? vs.enemies.find((e) => e.id === targetUnitId)?.pos ?? null : null);
+    refuseConsumedAction(
+      sanctifiedBlastRefusal(vs, cardId, targetGrid)
+        ?? sanctifyRefusal(vs, cardId, targetTile)
+        ?? castHint(cardId),
+    );
+    refreshHud();
+    return { ok: false, error: 'no-target' };
+  }
+  if (result.state.stance === 'lumen') {
+    const enemy = targetUnitId ? result.state.enemies.find((e) => e.id === targetUnitId) : undefined;
+    const center = targetTile ?? enemy?.pos ?? null;
+    if (center) {
+      for (const tile of tilesWithin(center, 1)) reveal(tile);
+    }
+  }
+  replaceState(result.state);
+  presenter.snapFacing(result.state.player.facing);
+  selectedSlot = null;
+  refreshHud();
+  messages.clearOverride();
+  emitTutorial('cast');
+  appendRunLog(castLogLine(card, result.events, vs));
+  applyPartsDeltas(result.events);
+  const effect = card.effect;
+  const arcHit = effect.kind === 'damage' && effect.shape === 'arc1'
+    ? result.events.some((e) => e.type === 'attack')
+    : false;
+  if (effect.kind === 'damage' && effect.shape === 'arc1' && !arcHit) {
+    say('The lash finds no target');
+  }
+  const arcMiss = effect.kind === 'damage' && effect.shape === 'arc1' && !arcHit;
+  const projectileCast = effect.kind === 'damage' && effect.shape === 'single' && effect.los;
+  const cue = castCueForCard(effect);
+  if (cue !== null && !arcMiss && !projectileCast) audio.play(cue);
+  const opts = projectileCast
+    ? { projectile: true }
+    : effect.kind === 'damage' && effect.shape === 'arc1'
+      ? { ring: arcHit }
+      : { priestGlowColor: BRASS };
+  presenter.notifyPriestCast();
+  playerActionPlaying = true;
+  presenter.play(result.events, result.state, opts, () => {
+    playerActionPlaying = false;
+    afterAction();
+  });
+  return { ok: true };
+}
+
+function enemySpriteGridAt(canvasX: number, canvasY: number): GridPos | null {
+  const vs = viewState();
+  const hits: SpriteHit[] = [];
+  for (const enemy of vs.enemies) {
+    if (enemy.hp <= 0) continue;
+    const typeId = enemy.typeId as EnemyTypeId;
+    const foot = tileFoot(vs.board, enemy.pos, ENEMY_TYPES[typeId].footOffset);
+    const sp = screenPoint(foot.x, foot.y);
+    hits.push({ pos: enemy.pos, foot: sp, band: enemyHitRect(typeId, sp.x, sp.y) });
+  }
+  return spriteBodyGridAt({ x: canvasX, y: canvasY }, hits);
+}
+
+function legalSpriteGrid(spriteGrid: GridPos | null, cardId: string): GridPos | null {
+  if (spriteGrid === null) return null;
+  const targeting = castTargeting(viewState(), cardId);
+  const legal = new Set([...targeting.tiles, ...targeting.enemies]);
+  return legal.has(tileKey(spriteGrid.x, spriteGrid.y)) ? spriteGrid : null;
+}
+
+function castClickGrid(g: GridPos, spriteGrid: GridPos | null, cardId: string): GridPos {
+  const occupied = viewState().enemies.some(
+    (enemy) => enemy.hp > 0 && enemy.pos.x === g.x && enemy.pos.y === g.y,
+  );
+  if (occupied) return g;
+  return legalSpriteGrid(spriteGrid, cardId) ?? g;
+}
+
+function isAreaStrike(card: CardDef): boolean {
+  return cardEffects(card).some(
+    (effect) => effect.kind === 'damage' && effect.shape !== 'single',
+  );
+}
+
+type StageClickDecision =
+  | { kind: 'unit'; unitId: string }
+  | { kind: 'tile'; tile: GridPos; unitId: string | null }
+  | { kind: 'empty'; unitId: string | null }
+  | { kind: 'reject' };
+
+function stageClickDecision(
+  vs: CombatState,
+  cardId: string,
+  g: GridPos,
+  stage: number,
+): StageClickDecision {
+  const targets = castStageTargeting(vs, cardId, stage);
+  const key = tileKey(g.x, g.y);
+  const enemy = vs.enemies.find((e) => e.hp > 0 && e.pos.x === g.x && e.pos.y === g.y);
+  if (enemy && targets.enemies.has(key)) return { kind: 'unit', unitId: enemy.id };
+  if (targets.tiles.has(key)) return { kind: 'tile', tile: g, unitId: enemy?.id ?? null };
+  if (targets.tiles.size === 0 && targets.enemies.size === 0) {
+    if (enemy && isAreaStrike(cardDef(cardId)) && !castTargeting(vs, cardId).enemies.has(key)) {
+      return { kind: 'reject' };
+    }
+    return { kind: 'empty', unitId: isAreaStrike(cardDef(cardId)) ? enemy?.id ?? null : null };
+  }
+  return { kind: 'reject' };
+}
+
+function applyStageClick(
+  action: Extract<PendingAction, { kind: 'cast' }>,
+  stage: number,
+  decision: StageClickDecision,
+): boolean {
+  if (decision.kind === 'unit') {
+    pending = stage === 0
+      ? { ...action, targetUnitId: decision.unitId }
+      : { ...action, extraUnitId: decision.unitId };
+    return true;
+  }
+  if (decision.kind === 'tile') {
+    const other = stage === 0 ? action.extraTile : action.targetTile;
+    if (other && other.x === decision.tile.x && other.y === decision.tile.y) return false;
+    pending = stage === 0
+      ? { ...action, targetTile: decision.tile, targetUnitId: decision.unitId }
+      : { ...action, extraTile: { ...decision.tile }, extraUnitId: decision.unitId };
+    return true;
+  }
+  if (decision.kind === 'empty') {
+    pending = stage === 0
+      ? { ...action, targetUnitId: decision.unitId, targetTile: null }
+      : { ...action, extraUnitId: decision.unitId, extraTile: null };
+    return true;
+  }
+  return false;
+}
+
+function refuseCast(vs: CombatState, cardId: string): void {
+  invalidCast(castHint(cardId));
+}
+
+function sanctifiedBlastRefusal(
+  vs: CombatState,
+  cardId: string,
+  target: GridPos | null,
+): string | null {
+  const card = cardDef(cardId);
+  if (card.effect.kind !== 'sanctifiedStrike') return null;
+  if (target !== null) {
+    const key = tileKey(target.x, target.y);
+    const enemyOnTile = vs.enemies.some(
+      (e) => e.hp > 0 && e.pos.x === target.x && e.pos.y === target.y,
+    );
+    if (enemyOnTile && !castTargeting(vs, cardId).enemies.has(key)) return castHint(cardId);
+  }
+  return sanctifiedStrikeDamage(vs, card) > 0
+    ? null
+    : 'NO SANCTIFIED GROUND TO FEED THE BLAST';
+}
+
