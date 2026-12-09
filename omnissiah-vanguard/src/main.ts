@@ -732,3 +732,38 @@ function refreshCharterChrome(): void {
   railEast.inert = charterUp;
   newGameOverlay.inert = charterUp;
 }
+
+function armAudio(): void {
+  if (!audio.arm()) return;
+  if (messages.isFlashing()) return;
+  messages.setBase('SOUND ARMED');
+}
+
+window.addEventListener('pointerdown', armAudio);
+window.addEventListener('keydown', armAudio);
+let codexData = loadCodex(localStorage);
+let codexSelected: string | null = null;
+let codexMode: 'bestiary' | 'glossary' | 'terrain' = 'bestiary';
+let glossarySelected: string | null = null;
+let terrainSelected: string | null = null;
+let pendingResume: SaveData | null = null;
+let abandonArmed = false;
+let runAdopted = false;
+let runRecorded = false;
+let charterAcknowledged = false;
+let consoleHintGiven = false;
+let crusadeOfferPending = false;
+let crusadeOffer: CrusadeId | null = null;
+let crusadeReview: CrusadeId | null = null;
+
+function applyOptions(): void {
+  setForcedReducedMotion(options.reducedMotion);
+  document.body.classList.toggle('no-motion', options.reducedMotion);
+}
+
+function refreshOptionsControl(): void {
+  volumeSlider.value = String(options.masterVolume);
+  volumeValue.textContent = String(options.masterVolume);
+  reducedMotionBox.checked = options.reducedMotion;
+  colorblindBox.checked = options.colorblindThreat;
+}
