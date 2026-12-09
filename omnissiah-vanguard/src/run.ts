@@ -339,7 +339,7 @@ export function createRun(): RunState {
   };
 }
 
-export function doctrineHintss(deck: string[]): DoctrineHints {
+export function doctrineHints(deck: string[]): DoctrineHints {
   const hints: DoctrineHints = {
     sanctifier: 0,
     'lash-dancer': 0,
