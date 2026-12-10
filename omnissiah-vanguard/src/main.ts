@@ -4626,3 +4626,71 @@ function offerName(offer: ShopOffer): string {
   }
 }
 
+function renderGenetor(): void {
+  genetorBox.textContent = '';
+  if (shopVisit === null) return;
+  const header = document.createElement('p');
+  header.className = 'genetor-title';
+  header.textContent = `${GENETOR_NAME} TRADES`;
+  const framing = document.createElement('p');
+  framing.className = 'genetor-framing';
+  framing.textContent = CONCLAVE_FRAMING;
+  const flavor = document.createElement('p');
+  flavor.className = 'genetor-flavor';
+  flavor.textContent = '"Flesh fails, forgemaster. Machine parts - every salvage earns its keep."';
+  genetorBox.append(header, framing, flavor);
+  for (const offer of shopVisit.offers) {
+    genetorBox.appendChild(genetorRow(offer));
+  }
+}
+
+function genetorRow(offer: ShopOffer): HTMLButtonElement {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'shop-entry';
+  row.disabled = shopVisit!.bought.includes(offer.kind) || game.run.parts < offer.cost
+    || (offer.kind === 'restore' && game.playerHp >= playerMaxHp(viewState()));
+  row.innerHTML =
+    `<span class="entry-name">${offerName(offer)}</span>` +
+    `<span class="entry-cost">${offer.cost} PARTS</span>`;
+  row.addEventListener('click', () => buyGenetorOffer(offer));
+  return row;
+}
+
+function buyGenetorOffer(offer: ShopOffer): void {
+  if (shopVisit === null || shopVisit.bought.includes(offer.kind)) return;
+  if (game.run.parts < offer.cost) return;
+  if (offer.kind === 'purge') {
+    openPurgeViewer();
+    return;
+  }
+  game.run = payParts(game.run, offer.cost);
+  audio.play('tradeChime');
+  shopVisit.bought.push(offer.kind);
+  switch (offer.kind) {
+    case 'relic': {
+      game.run = addRelic(game.run, offer.relicId!);
+      if (offer.relicId === 'bionic-plates') applyBionicPlates();
+      if (offer.relicId === 'potentia-coil') say(potentiaCoilLine());
+      else say(`${RELICS[offer.relicId!]!.name} bolted on`);
+      break;
+    }
+    case 'tune-slot':
+      game.run = { ...game.run, tuneSlotsBonus: game.run.tuneSlotsBonus + 1 };
+      say('A TUNE SLOT WELDED OPEN');
+      break;
+    case 'heal':
+      game.playerHp = Math.min(playerMaxHp(viewState()), game.playerHp + GENETOR_HEAL);
+      explore = makeExploreState();
+      say('THE GENETOR RESTORES INTEGRITY');
+      break;
+    case 'restore':
+      game.playerHp = playerMaxHp(viewState());
+      explore = makeExploreState();
+      say('THE GENETOR RESTORES THE HULL IN FULL');
+      break;
+  }
+  refreshHud();
+  renderGenetor();
+  persistSave();
+}
