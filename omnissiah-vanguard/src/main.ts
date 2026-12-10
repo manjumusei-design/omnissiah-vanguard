@@ -5037,3 +5037,240 @@ function gravWellTileSet(vs: CombatState): Set<string> {
   }
   return gravWellCache.set;
 }
+
+function recoverPlayback(error: unknown): void {
+  console.error('presenter playback threw; draining', error);
+  try {
+    for (let i = 0; i < 400 && presenter.busy; i++) {
+      presenter.update(0.1, viewState().board);
+    }
+    if (!presenter.busy) return;
+    console.error('presenter still busy after the bounded drain; snapping');
+  } catch (drainError) {
+    console.error('presenter drain threw; snapping to the settled state', drainError);
+  }
+  try {
+    presenter.reset(viewState());
+    enemyPhasePlaying = false;
+    playerActionPlaying = false;
+    afterAction();
+  } catch (settleError) {
+    console.error('presenter settle threw after playback recovery', settleError);
+  }
+}
+
+const presenterClock = new PresenterClock((dt) => {
+  const wasBusy = presenter.busy;
+  try {
+    presenter.update(dt, viewState().board);
+  } catch (error) {
+    recoverPlayback(error);
+  }
+  if (wasBusy && !presenter.busy) {
+    presenter.snap(viewState());
+    if (messages.current() === WAIT_BUSY_MESSAGE) {
+      messages.clearOverride();
+      renderMessage();
+    }
+    queuedEndTurn.settle(requestEndTurn);
+  }
+});
+
+function reconcileTurnStart(): void {
+  if (game.mode !== 'combat' || game.activeFight === null || presenter.busy) return;
+  const vs = viewState();
+  if (vs.turn !== 'player') return;
+  if (turnStartDraws.owed(vs)) {
+    enemyPhasePlaying = false;
+    clearPending();
+    beginPlayerTurnHand();
+    return;
+  }
+  if (turnStartDraws.stale(vs)) {
+    enemyPhasePlaying = false;
+    turnStartDraws.settleDrawn(vs.turnCount);
+    refreshHud();
+  }
+}
+
+setInterval(() => {
+  if (presenter.busy) presenterClock.step();
+  reconcileGate();
+  reconcileTurnStart();
+}, PRESENTER_HEARTBEAT_MS);
+
+function reconcileGate(): void {
+  const gate = currentGate();
+  const current: PendingGate = {
+    confirmDisabled: confirmButton.disabled,
+    cancelDisabled: cancelButton.disabled,
+    endTurnDisabled: endTurnButton.disabled,
+    endTurnHidden: endTurnButton.classList.contains('hidden'),
+    threatDisabled: threatButton.disabled,
+  };
+  if (gateDrift(current, gate)) applyGate(gate);
+}
+
+function frame(now: number): void {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+
+  try {
+    try {
+      presenterClock.step();
+    } catch (error) {
+      console.error('presenter step survived an unrecoverable frame', error);
+    }
+    frameStage(dt, now);
+  } finally {
+    requestAnimationFrame(frame);
+  }
+}
+
+function echoTelegraphTiles(vs: CombatState): string[] {
+  return [...new Set(vs.pendingEchoes.flatMap((echo) => echo.tiles))];
+}
+
+function frameStage(dt: number, now: number): void {
+  fitCamera();
+  messages.tick(dt);
+  renderMessage();
+  audio.update();
+  if (doorGrates.length > 0) {
+    doorGrates = doorGrates
+      .map((grate) => ({ ...grate, age: grate.age + dt / DOOR_GRATE_SECONDS }))
+      .filter((grate) => grate.age < 1);
+  }
+  if (rejectedClicks.length > 0) {
+    rejectedClicks = rejectedClicks
+      .map((tile) => ({ ...tile, age: tile.age - dt / REJECT_FLASH_SECONDS }))
+      .filter((tile) => tile.age > 0);
+  }
+  if (chargeFloaters.length > 0) {
+    chargeFloaters = chargeFloaters
+      .map((floater) => ({ ...floater, age: floater.age + dt / FIZZLE_FLOAT_SECONDS }))
+      .filter((floater) => floater.age < 1);
+  }
+
+  const vs = viewState();
+  const scanned = scanRevealed(vs);
+  const selectedId = selectedSlot !== null ? vs.hand[selectedSlot] : undefined;
+  legalPulse = pending?.kind === 'cast'
+    ? armedPulseGlow(vs, pending.cardId, now)
+    : [];
+  const targets: CastTargeting = castTargets(vs, selectedId);
+  const legal = legalTargetingFor(vs, armedLegalKeys(vs, selectedId));
+  const forecast = stagedForecast(vs, selectedId);
+  const fx = presenter.effects();
+  const fog = demoFight
+    ? null
+    : {
+        visible: frameVisibility(vs),
+        explored: new Set(game.explored),
+        revealed: game.revealed,
+      };
+  refreshBodyCombatClass();
+  refreshCharterChrome();
+  refreshTileStatusLine(presenter.playerGrid() ?? vs.player.pos);
+  for (const enemy of vs.enemies) {
+    if (enemy.hp <= 0 || enemy.typeId === 'techpriest') continue;
+    if (game.run.encounteredByType[enemy.typeId] !== undefined) continue;
+    if (fog === null || fog.visible.has(tileKey(enemy.pos.x, enemy.pos.y))) {
+      game.run = {
+        ...game.run,
+        encounteredByType: markEncountered(game.run.encounteredByType, enemy.typeId),
+      };
+      audio.play('codexUnlock');
+      persistCodex();
+      if (!codexPanel.classList.contains('hidden')) renderCodex();
+    }
+  }
+  trackUiScale();
+  const scene: Scene = {
+    board: vs.board,
+    floor: demoFight ? null : game.floor,
+    biome: demoFight ? 'tomb' : biomeFor(game.floorNumber),
+    decals: demoFight ? new Map() : floorDecals,
+    threat,
+    showThreat: threatShown(),
+    reachable: reachableTiles(),
+    explore: game.mode !== 'combat',
+    hoverTile: game.mode === 'explore' ? hoverGrid : null,
+    units: forecast === null ? presenter.unitViews(vs, scanned) : withForecastLabel(presenter.unitViews(vs, scanned), forecast),
+    turrets: vs.turrets.map((t) => t.pos),
+    sanctified: sanctifiedTiles(vs),
+    timedHazards: timedHazardTiles(vs),
+    armedVents: audio.cueArmedVents(armedVentTiles(vs), game.mode === 'combat'),
+    gravWellTiles: gravWellTileSet(vs),
+    targetTiles: unionSet(targets.tiles, legal.tiles),
+    targetEnemies: unionSet(targets.enemies, legal.enemies),
+    intent: intentView(),
+    telegraph: game.mode === 'combat' ? vs.pendingTelegraph : null,
+    echoTelegraph: game.mode === 'combat' ? echoTelegraphTiles(vs) : [],
+    chargeTiles: chargeTargetTiles(vs),
+    pendingPath: pending?.kind === 'move' ? pending.path : null,
+    floaters: [...fx.floaters, ...chargeFloaters],
+    projectile: fx.projectile,
+    ring: fx.ring,
+    glows: [...fx.glows, ...legalPulse],
+    fog,
+    tints: [...floorTints, ...consoleInteractionTints()],
+    grates: doorGrates,
+    gateTiles: fightGateTiles(),
+    rejectedTiles: rejectedClicks,
+    tutorialGlow: tutorialGlowTiles(tutorialGlowState(vs, targets)),
+    colorblind: options.colorblindThreat,
+    now,
+    tileLayerVersion,
+  };
+
+  const rows = vs.board.length;
+  const cols = vs.board[0]?.length ?? 0;
+  const foot = presenter.playerFoot(vs.board) ?? toScreen(vs.player.pos);
+  const dpr = window.devicePixelRatio;
+  const centeredY = canvas.clientHeight * PRIEST_CENTER_BIAS - foot.y;
+  const packY = fightFrameMinFootY === null
+    ? centeredY
+    : zoomFocal.y + (FIGHT_FRAME_TOP_PX - zoomFocal.y) / boardZoom - fightFrameMinFootY;
+  const clamped = clampCameraToGrid(
+    canvas.clientWidth / 2 - foot.x,
+    Math.max(centeredY, packY),
+    cols,
+    rows,
+    canvas.clientWidth / boardZoom,
+    canvas.clientHeight / boardZoom,
+    WALL_HEIGHT,
+  );
+  const snapped = snapToPixel({
+    x: clamped.x + panOffset.x,
+    y: clamped.y + panOffset.y,
+  });
+  const pan = presenter.cameraPan();
+  camera.x = snapped.x + pan.x;
+  camera.y = snapped.y + pan.y;
+  if (presenter.busy) {
+    panReturnPending = true;
+  } else if (panReturnPending && !panPress && boardZoom === MIN_ZOOM) {
+    panOffset.x *= 1 - PAN_RESET_EASE;
+    panOffset.y *= 1 - PAN_RESET_EASE;
+    if (Math.abs(panOffset.x) < 0.5 && Math.abs(panOffset.y) < 0.5) {
+      panOffset.x = 0;
+      panOffset.y = 0;
+      panReturnPending = false;
+    }
+  }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawScreenBackdrop(ctx, background);
+  ctx.setTransform(
+    dpr * boardZoom,
+    0,
+    0,
+    dpr * boardZoom,
+    dpr * zoomFocal.x * (1 - boardZoom),
+    dpr * zoomFocal.y * (1 - boardZoom),
+  );
+  drawScene(ctx, scene, camera, boardZoom);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
