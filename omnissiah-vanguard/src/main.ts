@@ -4185,3 +4185,444 @@ function paintTerrainPortrait(id: TerrainSampleKind): void {
   drawTerrainSample(pctx, id, portrait.width);
 }
 
+function paintCodexPortrait(id: EnemyTypeId, unlocked: boolean): void {
+  const portrait = requireElement<HTMLCanvasElement>('codex-portrait');
+  const pctx = portrait.getContext('2d');
+  if (!pctx) return;
+  drawEnemyPortrait(pctx, id, portrait.width, !unlocked);
+}
+
+function renderCodex(): void {
+  if (codexMode === 'glossary') {
+    const term = glossarySelected ?? GLOSSARY[0]!.term;
+    renderGlossaryIndex(codexIndex, term, (selected) => {
+      glossarySelected = selected;
+      renderCodex();
+    });
+    setGlossaryDetail(
+      [...GLOSSARY, ...DOCTRINE_DOCS].find((entry) => entry.term === term) ?? GLOSSARY[0]!,
+    );
+    return;
+  }
+  if (codexMode === 'terrain') {
+    const id = terrainSelected ?? TERRAIN[0]!.id;
+    renderTerrainIndex(codexIndex, id, (selected) => {
+      terrainSelected = selected;
+      renderCodex();
+    });
+    const entry = TERRAIN.find((candidate) => candidate.id === id) ?? TERRAIN[0]!;
+    setTerrainDetail(entry);
+    paintTerrainPortrait(entry.id as TerrainSampleKind);
+    return;
+  }
+  const unlockedMap = codexUnlockedNow();
+  renderCodexIndex(
+    codexIndex,
+    CODEX_ENTRIES.map((entry) => ({
+      id: entry.id,
+      name: ENEMY_TYPES[entry.id].name,
+      unlocked: unlockedMap[entry.id] === true,
+      selected: entry.id === codexSelected,
+    })),
+    selectCodexEntry,
+  );
+  const entry = CODEX_ENTRIES.find((candidate) => candidate.id === codexSelected);
+  if (!entry) return;
+  if (unlockedMap[entry.id] !== true) {
+    setCodexDetail({
+      unlocked: false,
+      name: ENEMY_TYPES[entry.id].name,
+      threat: threatLabel(entry.threat),
+      stats: [],
+      mechanics: [],
+      note: null,
+      phase2: null,
+      tactic: null,
+      lore: [],
+    });
+    paintCodexPortrait(entry.id, false);
+    return;
+  }
+  const stats = codexStats(entry.id);
+  const phase2Witnessed = entry.phase2 !== undefined && codexData.sentinelPhase2;
+  setCodexDetail({
+    unlocked: true,
+    name: ENEMY_TYPES[entry.id].name,
+    threat: threatLabel(entry.threat),
+    stats: [
+      ['INTEGRITY', String(stats.integrity)],
+      ['DAMAGE', String(stats.damage)],
+      ['MOVE', String(stats.move)],
+      ['RANGE', String(stats.range)],
+    ],
+    mechanics: entry.mechanics,
+    note: entry.note ?? null,
+    phase2: phase2Witnessed ? entry.phase2! : null,
+    tactic: entry.tactic,
+    lore: entry.lore,
+  });
+  paintCodexPortrait(entry.id, unlockedMap[entry.id] === true);
+}
+
+function selectCodexEntry(id: string): void {
+  codexSelected = id;
+  renderCodex();
+}
+
+function openCodex(): void {
+  if (codexSelected === null) {
+    const unlockedMap = codexUnlockedNow();
+    codexSelected =
+      CODEX_ENTRIES.find((entry) => unlockedMap[entry.id] === true)?.id ?? CODEX_ENTRIES[0]!.id;
+  }
+  renderCodex();
+  hideTip();
+  codexPanel.classList.remove('hidden');
+  audio.play('codexOpen');
+  emitTutorial('codex-open');
+}
+
+function openCodexAt(entryId: string): void {
+  terrainSelected = entryId;
+  setCodexMode('terrain');
+  hideTip();
+  codexPanel.classList.remove('hidden');
+  audio.play('codexOpen');
+  emitTutorial('codex-open');
+}
+
+function closeCodex(): void {
+  codexPanel.classList.add('hidden');
+}
+
+codexToggle.addEventListener('click', () => {
+  if (codexPanel.classList.contains('hidden')) openCodex();
+  else closeCodex();
+});
+
+const codexTabBestiary = requireElement<HTMLButtonElement>('codex-tab-bestiary');
+const codexTabGlossary = requireElement<HTMLButtonElement>('codex-tab-glossary');
+const codexTabTerrain = requireElement<HTMLButtonElement>('codex-tab-terrain');
+
+function setCodexMode(mode: 'bestiary' | 'glossary' | 'terrain'): void {
+  codexMode = mode;
+  codexTabBestiary.classList.toggle('selected', mode === 'bestiary');
+  codexTabGlossary.classList.toggle('selected', mode === 'glossary');
+  codexTabTerrain.classList.toggle('selected', mode === 'terrain');
+  if (mode === 'glossary' && glossarySelected === null) {
+    glossarySelected = GLOSSARY[0]!.term;
+  }
+  if (mode === 'terrain' && terrainSelected === null) {
+    terrainSelected = TERRAIN[0]!.id;
+  }
+  renderCodex();
+}
+
+codexTabBestiary.addEventListener('click', () => setCodexMode('bestiary'));
+codexTabGlossary.addEventListener('click', () => setCodexMode('glossary'));
+codexTabTerrain.addEventListener('click', () => setCodexMode('terrain'));
+
+document.addEventListener('pointerdown', (ev) => {
+  if (codexPanel.classList.contains('hidden')) return;
+  const target = ev.target as Node | null;
+  if (target && (codexPanel.contains(target) || codexToggle.contains(target))) return;
+  closeCodex();
+});
+
+const hudCollapse = requireElement<HTMLButtonElement>('hud-collapse');
+
+function setPanelsCollapsed(collapsed: boolean): void {
+  document.body.classList.toggle('panels-hidden', collapsed);
+  hudCollapse.setAttribute('aria-expanded', String(!collapsed));
+  hudCollapse.setAttribute('aria-label', collapsed ? 'SHOW PANELS' : 'HIDE PANELS');
+}
+
+hudCollapse.addEventListener('click', () => {
+  const collapsed = !document.body.classList.contains('panels-hidden');
+  setPanelsCollapsed(collapsed);
+  resize();
+  if (!collapsed) requestAnimationFrame(() => refitHandCards());
+});
+
+codexClose.addEventListener('click', closeCodex);
+
+const HISTORY_MONTHS = [
+  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+  'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+];
+
+function historyDateLabel(finishedAt: number): string {
+  const ended = new Date(finishedAt);
+  return `${HISTORY_MONTHS[ended.getMonth()]} ${String(ended.getDate()).padStart(2, '0')}`;
+}
+
+function tallyLabel(value: number, singular: string, plural: string): string {
+  return `${value} ${value === 1 ? singular : plural}`;
+}
+
+function crusadeLabel(crusade: CrusadeId | null): string {
+  return crusade === null ? 'NO CRUSADE' : CRUSADES[crusade].name;
+}
+
+function historyRow(entry: HistoryEntry): string {
+  const outcome = `<span class="history-outcome${entry.won ? ' won' : ''}">${entry.won ? 'WIN' : 'LOSS'}</span>`;
+  const date = `<span class="history-date">${historyDateLabel(entry.finishedAt)}</span>`;
+  const tallies = [
+    tallyLabel(entry.floorsCleared, 'FLOOR', 'FLOORS'),
+    tallyLabel(entry.chambersCleared, 'CHAMBER', 'CHAMBERS'),
+    tallyLabel(entry.kills, 'KILL', 'KILLS'),
+    tallyLabel(entry.turns, 'TURN', 'TURNS'),
+    tallyLabel(entry.deckSize, 'CARD', 'CARDS'),
+    tallyLabel(entry.hp, 'HP', 'HP'),
+    tallyLabel(entry.score, 'DATA-CRAN', 'DATA-CRANZ'),
+    crusadeLabel(entry.crusade),
+  ]
+    .map((tally) => `<span>${tally}</span>`)
+    .join('');
+  return `<div class="history-row">${outcome}${tallies}${date}</div>`;
+}
+
+function renderHistory(): void {
+  const entries = loadHistory(localStorage);
+  historyRows.innerHTML = entries.length === 0
+    ? '<p class="history-empty">NO RUNS ARCHIVED YET</p>'
+    : entries.map(historyRow).join('');
+}
+
+function openHistory(): void {
+  renderHistory();
+  hideTip();
+  historyPanel.classList.remove('hidden');
+}
+
+function closeHistory(): void {
+  historyPanel.classList.add('hidden');
+}
+
+historyToggle.addEventListener('click', openHistory);
+historyClose.addEventListener('click', closeHistory);
+
+const partsHud = document.createElement('span');
+partsHud.id = 'parts-hud';
+const stanceChip = document.createElement('span');
+stanceChip.id = 'stance-chip';
+const overwatchChip = document.createElement('span');
+overwatchChip.id = 'overwatch-chip';
+const chargeChip = document.createElement('span');
+chargeChip.id = 'charge-chip';
+const pileChip = document.createElement('span');
+pileChip.id = 'pile-chip';
+const crusadePlate = document.createElement('span');
+crusadePlate.id = 'crusade-plate';
+const terrainChip = document.createElement('span');
+terrainChip.id = 'terrain-chip';
+const bossPlate = document.createElement('span');
+bossPlate.id = 'boss-plate';
+const priestStatus = document.createElement('span');
+priestStatus.id = 'priest-status';
+{
+  requireElement('rail-west').insertBefore(partsHud, document.getElementById('codex-toggle'));
+  requireElement('objective').after(chargeChip, pileChip);
+  pileChip.before(crusadePlate);
+  pileChip.after(bossPlate);
+  requireElement('floor-chip').after(terrainChip);
+  requireElement('integrity').after(priestStatus);
+  requireElement('energy').after(stanceChip, overwatchChip);
+}
+requireElement('integrity').title = "INTEGRITY - THE PRIEST'S HULL. AT ZERO THE RUN ENDS.";
+partsHud.title = 'PARTS - TOMB SALVAGE. SPENT AT THE SHRINE AND THE CONCLAVE.';
+crusadePlate.title = 'REVIEW THE SWORN CRUSADE.';
+crusadePlate.addEventListener('click', openCrusadeReview);
+terrainChip.addEventListener('click', () => {
+  if (game.floor.terrain !== null) openCodexAt(game.floor.terrain);
+});
+
+const RUN_LOG_CAP = 14;
+
+function appendRunLog(line: string): void {
+  const host = document.getElementById('log-entries');
+  if (!host) return;
+  const slot = floorEntrySlot(
+    Array.from(host.children, (child) => child.textContent ?? ''),
+    line,
+  );
+  if (slot === null) return;
+  const entry = document.createElement('p');
+  entry.className = 'log-line';
+  entry.textContent = line;
+  host.insertBefore(entry, host.children[slot] ?? null);
+  const excess = host.children.length - RUN_LOG_CAP;
+  for (let removed = 0; removed < excess; removed++) {
+    host.removeChild(host.lastChild!);
+  }
+  for (const child of host.children) {
+    child.classList.toggle('newest', child === host.firstChild);
+  }
+}
+
+function logFloorEntry(): void {
+  appendRunLog(`FLOOR ${game.floorNumber} - ENTRY LOGGED`);
+}
+
+function refreshPartsHud(): void {
+  partsHud.innerHTML = `<span class="label">PARTS</span> ${game.run.parts}`;
+  if (shopVisit !== null && !rewardPanel.classList.contains('hidden')) renderGenetor();
+}
+
+function armorPlate(absorbed: number | undefined): string {
+  return absorbed === undefined || absorbed <= 0 ? '' : ` - ARMOR ${absorbed}`;
+}
+
+interface TookEvent {
+  absorbed?: number;
+  nominal?: number;
+  rust?: number;
+  memento?: number;
+}
+
+function tookLine(dealt: number, who: string, event: TookEvent): string {
+  const of = event.nominal !== undefined && (event.nominal > dealt || (event.memento ?? 0) > 0)
+    ? ` (OF ${event.nominal})`
+    : '';
+  const sources: string[] = [];
+  if ((event.rust ?? 0) > 0) sources.push(`RUST -${event.rust}`);
+  if ((event.memento ?? 0) > 1) sources.push(`MEMENTO x${event.memento}`);
+  const suffix = sources.length > 0 ? ` - ${sources.join(' - ')}` : '';
+  return `PRIEST TOOK ${dealt}${of} - ${who}${suffix}${armorPlate(event.absorbed)}`;
+}
+
+function strikeSourceName(attackerId: string | undefined): string {
+  if (attackerId === 'player') return 'PRIEST';
+  const attacker = attackerId === undefined
+    ? undefined
+    : viewState().enemies.find((e) => e.id === attackerId);
+  return attacker ? fighterName(attacker).toUpperCase() : 'THE TOMB';
+}
+
+function applyPartsDeltas(events: readonly CombatEvent[]): void {
+  let delta = 0;
+  for (const event of events) {
+    if (event.type === 'parts') {
+      delta += event.amount;
+      appendRunLog(`RECLAIMED ${tallyLabel(event.amount, 'PART', 'PARTS')}`);
+      continue;
+    }
+    if (event.type === 'attack' && event.mirrored === true) {
+      appendRunLog(`VEIL MIRRORS ${event.nominal ?? 0} DAMAGE - ${strikeSourceName(event.attackerId)}`);
+      continue;
+    }
+    if (event.type === 'damage' && event.mirrored === true) {
+      appendRunLog(`VEIL MIRRORS ${event.nominal ?? 0} DAMAGE - ${strikeSourceName(event.sourceId)}`);
+      continue;
+    }
+    if (event.type === 'attack' && event.targetId === 'player'
+      && (event.damage > 0 || (event.absorbed ?? 0) > 0)) {
+      const attacker = viewState().enemies.find((e) => e.id === event.attackerId);
+      const who = attacker ? fighterName(attacker).toUpperCase() : 'THE TOMB';
+      appendRunLog(tookLine(event.damage, who, event));
+    }
+    if (event.type === 'attack' && event.targetId !== 'player' && event.strike !== undefined) {
+      const target = viewState().enemies.find((e) => e.id === event.targetId);
+      if (target) {
+        const name = fighterName(target).toUpperCase();
+        if (event.strike === 'lash') appendRunLog(`LASHED ${event.damage} - ${name}${armorPlate(event.absorbed)}`);
+        else if (event.strike === 'overwatch') appendRunLog(`OVERWATCH STRIKES ${name} FOR ${event.damage}${armorPlate(event.absorbed)}`);
+        else appendRunLog(`TURRET STRIKES ${name} FOR ${event.damage}${armorPlate(event.absorbed)}`);
+      }
+    }
+    if (event.type === 'damage' && event.unitId === 'player' && event.amount > 0) {
+      const attacker = event.sourceId === undefined
+        ? undefined
+        : viewState().enemies.find((e) => e.id === event.sourceId);
+      const who = attacker
+        ? fighterName(attacker).toUpperCase()
+        : event.sourceId === 'corrupted' ? 'CORRUPTED' : 'THE TOMB';
+      appendRunLog(tookLine(event.amount, who, event));
+      if (event.sourceId === 'hazard' && !game.hazardPrimerSeen) {
+        game.hazardPrimerSeen = true;
+        appendRunLog(MECHANIC_PRIMERS.hazard);
+      }
+    }
+    if (event.type === 'damage' && event.unitId !== 'player'
+      && event.sourceId !== undefined && event.amount > 0) {
+      const taker = viewState().enemies.find((e) => e.id === event.unitId);
+      const source = viewState().enemies.find((e) => e.id === event.sourceId);
+      const what = source
+        ? fighterName(source).toUpperCase()
+        : event.sourceId === 'hazard' ? 'THE TOMB' : event.sourceId.toUpperCase();
+      if (taker) appendRunLog(`${fighterName(taker).toUpperCase()} TOOK ${event.amount} - ${what}${armorPlate(event.absorbed)}`);
+    }
+    if (event.type === 'repair' && event.amount > 0) {
+      if (event.unitId === 'player') {
+        appendRunLog(`REPAIRED ${event.amount} - CANTOR`);
+      } else {
+        const unit = viewState().enemies.find((e) => e.id === event.unitId);
+        if (unit) appendRunLog(`REPAIRED ${event.amount} - ${fighterName(unit).toUpperCase()}`);
+      }
+    }
+    if (event.type === 'armorGain') {
+      appendRunLog(`ARMORED ${event.amount} - ${event.sources.join(' - ')}`);
+    }
+    if (event.type === 'plate' && event.amount > 0) {
+      const unit = viewState().enemies.find((e) => e.id === event.unitId);
+      if (unit) appendRunLog(`${fighterName(unit).toUpperCase()} PLATES ${event.amount} - CHORUS ECHO`);
+    }
+    if (event.type === 'spawn' && event.typeId === 'corrupted-servitor') {
+      appendRunLog('THE CHOIR TITHES - A SERVITOR RISES');
+    }
+    if (event.type === 'reassemble') {
+      const unit = viewState().enemies.find((e) => e.id === event.unitId);
+      if (unit && REAPABLE_TYPES.has(unit.typeId)) {
+        appendRunLog(`${fighterName(unit).toUpperCase()} REASSEMBLES`);
+        say(`${fighterName(unit).toUpperCase()} REASSEMBLES`);
+      }
+    }
+  }
+  if (delta === 0) return;
+  game.run = addParts(game.run, delta);
+  refreshPartsHud();
+}
+
+volumeSlider.addEventListener('input', () => {
+  setOptions({ ...options, masterVolume: Number(volumeSlider.value) });
+});
+
+reducedMotionBox.addEventListener('change', () => {
+  setOptions({ ...options, reducedMotion: reducedMotionBox.checked });
+});
+
+colorblindBox.addEventListener('change', () => {
+  setOptions({ ...options, colorblindThreat: colorblindBox.checked });
+});
+
+sanctumHealButton.addEventListener('click', () => sanctumHeal());
+sanctumReclaimButton.addEventListener('click', () => openReclaimPicker());
+sanctumDescendButton.addEventListener('click', () => sanctumDescend());
+sanctumLeaveButton.addEventListener('click', () => leaveSanctum());
+
+const sanctumDescendEarlyButton = document.createElement('button');
+sanctumDescendEarlyButton.type = 'button';
+sanctumDescendEarlyButton.id = 'sanctum-descend-early';
+sanctumDescendEarlyButton.textContent = EARLY_DESCENT_LABEL;
+sanctumDescendEarlyButton.hidden = true;
+sanctumActions.appendChild(sanctumDescendEarlyButton);
+sanctumDescendEarlyButton.addEventListener('click', () => sanctumDescendEarly());
+
+type RewardContext = 'fight' | 'conclave';
+
+let shopVisit: ShopVisit | null = null;
+
+const genetorBox = document.createElement('div');
+genetorBox.id = 'genetor';
+requireElement('reward-box').insertBefore(genetorBox, requireElement('decline'));
+
+function offerName(offer: ShopOffer): string {
+  switch (offer.kind) {
+    case 'relic': return RELICS[offer.relicId!]!.name;
+    case 'purge': return 'RITE PURGE - STRIP ONE CARD';
+    case 'tune-slot': return 'SPARE TUNE SLOT';
+    case 'heal': return 'FIELD REPAIRS - +10 INTEGRITY';
+    case 'restore': return 'FIELD REPAIRS - FULL RESTORE';
+  }
+}
+
