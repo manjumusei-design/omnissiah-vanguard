@@ -16,7 +16,7 @@ import {
   type ShopVisit,
 } from './run';
 import type { KVStore } from './storage';
-import { isFusedId, parseFusedId, resovlveCard } from './upgrades';
+import { isFusedId, parseFusedId, resolveCard } from './upgrades';
 
 export type SavableMode = 'explore' | 'sanctum';
 
@@ -302,7 +302,7 @@ function repairFloorNumber(data: SaveData): boolean {
   if (Number.isInteger(data.floorNumber) && data.floorNumber >= 1 && data.floorNumber <= FINAL_FLOOR) {
     return false;
   }
-  data.floorNumber = !Number.isInteger(data.floorNumber) || data.floorNumber < 1 ? 1: FINAL_FLOOR;
+  data.floorNumber = !Number.isInteger(data.floorNumber) || data.floorNumber < 1 ? 1 : FINAL_FLOOR;
   return true;
 }
 
@@ -318,9 +318,9 @@ function repairRoomPackSeeds(data: SaveData): boolean {
 
 function roomFightUsesPackSeed(room: DungeonFloor['rooms'][number]): boolean {
   return room.type === 'combat'
-  && room.boss !== true
-  && room.commander !== true
-  && room.congregation !== true;
+    && room.boss !== true
+    && room.commander !== true
+    && room.congregation !== true;
 }
 
 function repairIntegrity(data: SaveData): void {
@@ -364,7 +364,7 @@ export function deserialize(raw: string | null): SaveData | null {
   return data;
 }
 
-export type SaveOutcome = 
+export type SaveOutcome =
   | { kind: 'absent' }
   | { kind: 'corrupt' }
   | { kind: 'outdated'; version: number }

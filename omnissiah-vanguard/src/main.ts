@@ -3372,3 +3372,298 @@ function sanctifiedBlastRefusal(
     : 'NO SANCTIFIED GROUND TO FEED THE BLAST';
 }
 
+function sanctifyRefusal(
+  vs: CombatState,
+  cardId: string,
+  targetTile: GridPos | null,
+): string | null {
+  const effect = cardDef(cardId).effect;
+  if (effect.kind !== 'sanctify' || effect.shape !== 'tile' || targetTile === null) return null;
+  if (chebyshev(vs.player.pos, targetTile) > castRange(vs, effect.range)) return null;
+  if (isBlocked(vs.board, targetTile.x, targetTile.y)) return null;
+  return vs.sanctified.includes(tileKey(targetTile.x, targetTile.y))
+    ? 'THE GROUND IS ALREADY SANCTIFIED'
+    : null;
+}
+
+function attemptCast(slot: number, cardId: string, g: GridPos): void {
+  fightFrameMinFootY = null;
+  const vs = viewState();
+  if (vs.energy < riteCost(vs, cardDef(cardId))) {
+    invalidCast('NOT ENOUGH ENERGY');
+    return;
+  }
+  const blastRefusal = sanctifiedBlastRefusal(vs, cardId, g);
+  if (blastRefusal !== null) {
+    invalidCast(blastRefusal);
+    return;
+  }
+  const action = pending?.kind === 'cast' && pending.cardId === cardId ? pending : null;
+  if (action) {
+    const stage = nextCastStage(action, cardDef(cardId));
+    if (stage === null) {
+      refuseCast(vs, cardId);
+      return;
+    }
+    const decision = stageClickDecision(vs, cardId, g, stage);
+    if (applyStageClick(action, stage, decision)) {
+      refreshPendingUi();
+      return;
+    }
+    refuseCast(vs, cardId);
+    return;
+  }
+  const decision = stageClickDecision(vs, cardId, g, 0);
+  if (decision.kind === 'unit') {
+    stageCast(slot, cardId, decision.unitId, null);
+    return;
+  }
+  if (decision.kind === 'tile') {
+    stageCast(slot, cardId, decision.unitId, decision.tile);
+    return;
+  }
+  if (decision.kind === 'empty') {
+    stageCast(slot, cardId, decision.unitId, null);
+    return;
+  }
+  refuseCast(vs, cardId);
+}
+
+const BOARD_DOUBLE_CLICK_MS = 500;
+const BOARD_DOUBLE_CLICK_SLOP_PX = 6;
+let walkPress: { x: number; y: number; at: number } | null = null;
+
+function repeatsWalkPress(e: PointerEvent, at: number): boolean {
+  return walkPress !== null
+    && at - walkPress.at <= BOARD_DOUBLE_CLICK_MS
+    && Math.hypot(e.clientX - walkPress.x, e.clientY - walkPress.y) <= BOARD_DOUBLE_CLICK_SLOP_PX;
+}
+
+function canStageMove(g: GridPos): boolean {
+  const path = computePaths(viewState()).get(tileKey(g.x, g.y));
+  return path !== undefined && path.length <= viewState().energy;
+}
+
+function handleBoardPress(e: PointerEvent) {
+  if (performance.now() < boardCloseGraceUntil) return;
+  presenter.skipPan();
+  const rect = canvas.getBoundingClientRect();
+  const g = toGrid(boardPoint(e.clientX - rect.left, e.clientY - rect.top));
+  if (game.mode === 'explore' || canLeaveSanctum()) {
+    if (!sanctumPanel.classList.contains('hidden')) return;
+    if (presenter.busy
+      || !overlay.classList.contains('hidden')
+      || !rewardPanel.classList.contains('hidden')
+      || !shrinePanel.classList.contains('hidden')
+      || !startOverlay.classList.contains('hidden')
+      || !optionsPanel.classList.contains('hidden')) return;
+    const at = Date.now();
+    if (repeatsWalkPress(e, at)) return;
+    explorePaths = computeExplorePaths();
+    const path = explorePaths.get(tileKey(g.x, g.y));
+    if (path) {
+      walkPress = { x: e.clientX, y: e.clientY, at };
+      beginExploreMove(path);
+      return;
+    }
+    rejectedClicks = pushRejectedTile(rejectedClicks, g);
+    flashError('NO PATH - THE WAY IS SEALED');
+    return;
+  }
+  if (!canAct()) {
+    if (presenter.busy) flashError(WAIT_BUSY_MESSAGE);
+    else if (!startOverlay.classList.contains('hidden')) flashError(RESUME_GATE_MESSAGE);
+    return;
+  }
+  const stagedSlot = selectedSlot;
+  const stagedId = stagedSlot !== null ? viewState().hand[stagedSlot] : undefined;
+  const armedOnly = stagedSlot !== null && stagedId !== undefined && pending === null;
+  const route = routeClick(
+    pending,
+    stagedSlot !== null && stagedId !== undefined,
+    awaitingSecondPlacement(),
+  );
+  if (route === 'attempt-cast' && stagedSlot !== null && stagedId !== undefined) {
+    const spriteGrid = enemySpriteGridAt(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+    );
+    const clickGrid = castClickGrid(g, spriteGrid, stagedId);
+    let fallsToMove = false;
+    let droppedToMove = false;
+    if (armedOnly) {
+      const decision = stageClickDecision(viewState(), stagedId, clickGrid, 0);
+      fallsToMove = (decision.kind === 'reject'
+          || (decision.kind === 'empty' && decision.unitId === null))
+        && spriteGrid === null
+        && !tileOccupied(clickGrid);
+      if (fallsToMove && canStageMove(clickGrid)) {
+        droppedToMove = true;
+        selectedSlot = null;
+        refreshHud();
+      }
+    }
+    if (selectedSlot !== null && !droppedToMove) {
+      attemptCast(stagedSlot, stagedId, clickGrid);
+      return;
+    }
+  }
+  if (route !== 'retarget-move' && !armedOnly) return;
+  paths = computePaths(viewState());
+  const path = paths.get(tileKey(g.x, g.y));
+  if (!path) {
+    rejectedClicks = pushRejectedTile(rejectedClicks, g);
+    flashError(tileOccupied(g) ? 'THE TILE IS OCCUPIED' : 'NO PATH - THE WAY IS SEALED');
+    return;
+  }
+  if (path.length > viewState().energy) {
+    invalidCast('NOT ENOUGH ENERGY');
+    return;
+  }
+  stageMove(path);
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  beginPinchPointer(e);
+  panPress = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY };
+  panGesture = false;
+});
+
+canvas.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const next = zoomAfterWheel(boardZoom, e.deltaY);
+  if (next === boardZoom) return;
+  zoomFocal.x = e.clientX - rect.left;
+  zoomFocal.y = e.clientY - rect.top;
+  boardZoom = next;
+}, { passive: false });
+
+const pinchTouches = new Map<number, Point>();
+let pinchStartDist = 0;
+let pinchStartZoom = MIN_ZOOM;
+
+function pinchDistance(): number {
+  const [a, b] = [...pinchTouches.values()];
+  return Math.hypot(a!.x - b!.x, a!.y - b!.y);
+}
+
+function pinchMidpoint(): Point {
+  const [a, b] = [...pinchTouches.values()];
+  return { x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 };
+}
+
+function beginPinchPointer(e: PointerEvent): void {
+  if (e.pointerType !== 'touch') return;
+  const rect = canvas.getBoundingClientRect();
+  pinchTouches.set(e.pointerId, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+  if (pinchTouches.size !== 2) return;
+  panPress = null;
+  panGesture = true;
+  pinchStartDist = pinchDistance();
+  pinchStartZoom = boardZoom;
+  Object.assign(zoomFocal, pinchMidpoint());
+}
+
+function updatePinchPointer(e: PointerEvent): void {
+  if (!pinchTouches.has(e.pointerId)) return;
+  const rect = canvas.getBoundingClientRect();
+  pinchTouches.set(e.pointerId, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+  if (pinchTouches.size !== 2 || pinchStartDist === 0) return;
+  boardZoom = clampZoom(pinchStartZoom * (pinchDistance() / pinchStartDist));
+  Object.assign(zoomFocal, pinchMidpoint());
+}
+
+function endPinchPointer(e: PointerEvent): void {
+  if (!pinchTouches.delete(e.pointerId)) return;
+  if (pinchTouches.size < 2) {
+    pinchTouches.clear();
+    panGesture = false;
+  }
+}
+
+window.addEventListener('pointermove', (e) => {
+  updatePinchPointer(e);
+});
+
+window.addEventListener('pointerup', endPinchPointer);
+window.addEventListener('pointercancel', endPinchPointer);
+
+window.addEventListener('pointermove', (e) => {
+  if (!panPress || e.pointerId !== panPress.id) return;
+  const dx = e.clientX - panPress.startX;
+  const dy = e.clientY - panPress.startY;
+  if (!panGesture && Math.hypot(dx, dy) < PAN_DRAG_THRESHOLD_PX) return;
+  panGesture = true;
+  panOffset.x += e.clientX - panPress.lastX;
+  panOffset.y += e.clientY - panPress.lastY;
+  panPress.lastX = e.clientX;
+  panPress.lastY = e.clientY;
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (!panPress || e.pointerId !== panPress.id) return;
+  panPress = null;
+  if (panGesture) {
+    panGesture = false;
+    return;
+  }
+  handleBoardPress(e);
+});
+
+window.addEventListener('pointercancel', () => {
+  panPress = null;
+  panGesture = false;
+});
+
+let hoverGrid: GridPos | null = null;
+let tilePopKey: string | null = null;
+
+function updateTileGlossaryPop(screenX: number, screenY: number): void {
+  const line = hoverGrid === null ? null : tileStatusLine(hoverGrid.x, hoverGrid.y);
+  const key = line === null || hoverGrid === null ? null : `${hoverGrid.x},${hoverGrid.y}`;
+  if (key !== tilePopKey) {
+    tilePopKey = key;
+    if (line === null) hideGlossaryPop();
+    else showGlossaryPop(null, line, screenX, screenY);
+    return;
+  }
+  if (key !== null) moveGlossaryPop(screenX, screenY);
+}
+
+canvas.addEventListener('pointermove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const bp = boardPoint(e.clientX - rect.left, e.clientY - rect.top);
+  hoverGrid = toGrid(bp);
+  updateTileGlossaryPop(e.clientX, e.clientY);
+});
+
+canvas.addEventListener('pointerleave', () => {
+  hoverGrid = null;
+  tilePopKey = null;
+  hideGlossaryPop();
+});
+
+function handSelectBlocked(): boolean {
+  if (!canAct()) {
+    if (!startOverlay.classList.contains('hidden')) flashError(RESUME_GATE_MESSAGE);
+    return true;
+  }
+  return false;
+}
+
+function handActionBlocked(): boolean {
+  if (handSelectBlocked()) return true;
+  if (blocksNewAction(pending)) {
+    flashError('CONFIRM OR CANCEL THE STAGED ACTION FIRST');
+    return true;
+  }
+  return false;
+}
+
+function flashUnaffordableSelect(cardId: string): void {
+  const vs = viewState();
+  
+}

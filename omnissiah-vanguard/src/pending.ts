@@ -30,7 +30,7 @@ export function armedCastStatus(card: CardDef, price: number | null = null, disc
 }
 
 export function needsSecondTurretTile(card: CardDef): boolean {
-  if (pending.kind === 'move') return pending.path.length <= energy;
+  return card.effect.kind === 'summonTurret' && card.effect.count === 2;
 }
 
 export function canConfirm(pending: PendingAction, energy: number, card: CardDef | undefined): boolean {
@@ -48,7 +48,7 @@ export function pendingStatus(pending: PendingAction): string {
   return `CONFIRM TO CAST - ${CONFIRM_HINT}`;
 }
 
-export function blockNewAction(pending: PendingAction | null): boolean {
+export function blocksNewAction(pending: PendingAction | null): boolean {
   return pending !== null;
 }
 

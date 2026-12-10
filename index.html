@@ -4,15 +4,96 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Omnissiah Vanguard</title>
+    <link rel="icon" type="image/png" href="/art/processed/decal-cog.png" />
     <link rel="stylesheet" href="/omnissiah-vanguard/src/style.css" />
   </head>
   <body>
+    <div id="screen-frame" aria-hidden="true">
+      <span class="corner"></span>
+      <span class="corner"></span>
+      <span class="corner"></span>
+      <span class="corner"></span>
+    </div>
     <div id="stage">
       <canvas id="board"></canvas>
+      <div id="top-unit">
+        <span id="floor-chip"></span>
+        <span id="objective"></span>
+        <span id="turn-banner" class="hidden"></span>
+      </div>
+      <div id="rail-left">
+        <div id="log-panel">
+          <p id="log-title">SERVICE LOG</p>
+          <div id="log-entries"></div>
+          <button id="options-toggle" type="button" aria-label="OPTIONS" title="OPTIONS"><i class="cog" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <div id="rail-east">
+        <div id="rail-west">
+          <span id="energy"></span>
+          <span id="integrity"></span>
+          <button id="codex-toggle" type="button">CODEX</button>
+        </div>
+        <div id="hud-actions">
+          <button id="confirm" type="button" disabled>CONFIRM</button>
+          <button id="cancel" type="button" disabled>CANCEL</button>
+          <button id="end-turn" type="button">END TURN</button>
+          <button id="threat-toggle" type="button">THREAT: OFF</button>
+        </div>
+        <button id="hud-collapse" type="button" aria-label="HIDE PANELS" aria-expanded="true" aria-controls="top-unit rail-left"><i class="chev" aria-hidden="true"></i></button>
+      </div>
       <div id="overlay" class="hidden">
         <div id="overlay-box">
           <p id="overlay-text"></p>
-          <button id="restart" type="button">BEGIN AGAIN</button>
+          <p id="overlay-coda" class="hidden"></p>
+          <div id="overlay-summary"></div>
+          <p id="overlay-score"></p>
+          <div id="overlay-actions">
+            <button id="restart" type="button">BEGIN AGAIN</button>
+            <button id="history-toggle" type="button">HISTORY</button>
+          </div>
+        </div>
+      </div>
+      <div id="start-overlay" class="hidden">
+        <div id="start-overlay-box">
+          <p id="start-overlay-text">MACHINE-SPIRIT DETECTED - A RUN SLEEPS</p>
+          <p id="start-overlay-run"></p>
+          <p id="start-overlay-note">Resuming wakes the run in its last explored corridor. A chamber sealed mid-fight returns uncleared - the fight begins again at its threshold.</p>
+          <div id="start-overlay-actions">
+            <button id="resume-run" type="button">RESUME RUN</button>
+            <button id="abandon-run" type="button">ABANDON</button>
+          </div>
+        </div>
+      </div>
+      <div id="new-game" class="hidden">
+        <div id="new-game-box">
+          <p id="new-game-title">INITIATION PROTOCOL</p>
+          <p id="new-game-note">The training floor teaches every rite before the tomb tests them. Direct deployment begins floor 1 at once, untrained.</p>
+          <p id="new-game-training-note" class="hidden">TRAINING INTERRUPTED - THE FLOOR REMEMBERS. BEGIN AGAIN.</p>
+          <div id="new-game-actions">
+            <button id="begin-training" type="button">BEGIN TRAINING</button>
+            <button id="direct-deployment" type="button">DIRECT DEPLOYMENT</button>
+            <button id="new-game-decline" type="button">DECLINE</button>
+          </div>
+        </div>
+      </div>
+      <div id="tutorial-confirm" class="hidden">
+        <div id="tutorial-confirm-box">
+          <p id="tutorial-confirm-title">REPLAY THE TUTORIAL?</p>
+          <p id="tutorial-confirm-note">THE CURRENT RUN WILL BE LOST</p>
+          <div id="tutorial-confirm-actions">
+            <button id="tutorial-confirm-accept" type="button">CONFIRM</button>
+            <button id="tutorial-confirm-cancel" type="button">CANCEL</button>
+          </div>
+        </div>
+      </div>
+      <div id="charter" class="hidden">
+        <div id="charter-box">
+          <p id="charter-title"></p>
+          <p id="charter-body"></p>
+          <div id="charter-actions">
+            <button id="charter-accept" type="button">BEGIN THE DESCENT</button>
+          </div>
         </div>
       </div>
       <div id="reward" class="hidden">
@@ -23,28 +104,93 @@
           <button id="decline" type="button">DECLINE ALL</button>
         </div>
       </div>
+      <div id="sanctum" class="hidden">
+        <div id="sanctum-box">
+          <p id="sanctum-title">THE FORGE SANCTUM</p>
+          <p id="sanctum-integrity"></p>
+          <div id="sanctum-actions">
+            <button id="sanctum-heal" type="button">REJUVENATE +10 INTEGRITY</button>
+            <button id="sanctum-reclaim" type="button">RECLAIM A RITE</button>
+            <button id="sanctum-descend" type="button">DESCEND</button>
+            <button id="sanctum-leave" type="button">LEAVE</button>
+          </div>
+          <div id="sanctum-picker" class="hidden">
+            <p id="sanctum-picker-title">RECLAIM A RITE</p>
+            <div id="sanctum-deck-list"></div>
+            <div id="sanctum-preview" class="upgrade-preview"></div>
+            <div id="sanctum-pick-actions" class="upgrade-actions"></div>
+          </div>
+        </div>
+      </div>
+      <div id="shrine" class="hidden">
+        <div id="shrine-box">
+          <p id="shrine-title">THE SHRINE WAKES - RECLAIM ONE RITE</p>
+          <div id="shrine-deck-list"></div>
+          <p id="shrine-purge-title">PURGE ONE RITE - STRIP ITS CARD FROM THE DECK</p>
+          <div id="shrine-purge-list"></div>
+          <div id="shrine-preview" class="upgrade-preview"></div>
+          <div id="shrine-pick-actions" class="upgrade-actions"></div>
+        </div>
+      </div>
     </div>
     <div id="panel">
-      <div id="hud">
-        <span id="energy"></span>
-        <span id="integrity"></span>
-        <span id="msg"></span>
-        <button id="confirm" type="button" disabled>CONFIRM</button>
-        <button id="cancel" type="button" disabled>CANCEL</button>
-        <button id="end-turn" type="button">END TURN</button>
-        <button id="threat-toggle" type="button">THREAT: OFF</button>
-      </div>
+      <div id="msg" class="hidden"></div>
       <div id="relics"></div>
+      <p id="hand-deck"></p>
       <div id="hand"></div>
     </div>
     <div id="deck-viewer" class="hidden">
       <div id="deck-viewer-box">
-        <p id="deck-viewer-title">DECK MANIFEST</p>
+        <p id="deck-viewer-title">PURGE A RITE</p>
         <div id="deck-viewer-list"></div>
         <button id="deck-viewer-close" type="button">CLOSE</button>
       </div>
     </div>
+    <div id="options" class="hidden">
+      <div id="options-box">
+        <p id="options-title">OPTIONS</p>
+        <div class="options-row">
+          <label for="options-volume">MASTER VOLUME</label>
+          <input id="options-volume" type="range" min="0" max="100" step="1" />
+          <span id="options-volume-value"></span>
+        </div>
+        <div class="options-row">
+          <label for="options-reduced-motion">REDUCED MOTION</label>
+          <input id="options-reduced-motion" type="checkbox" />
+        </div>
+        <div class="options-row">
+          <label for="options-colorblind">COLORBLIND THREAT</label>
+          <input id="options-colorblind" type="checkbox" />
+        </div>
+        <button id="options-replay-tutorial" type="button">REPLAY TUTORIAL</button>
+        <button id="options-close" type="button">CLOSE</button>
+      </div>
+    </div>
+    <div id="codex" class="hidden">
+      <div id="codex-box">
+        <p id="codex-title">CODEX MECHANICA</p>
+        <div id="codex-tabs">
+          <button id="codex-tab-bestiary" class="selected" type="button">BESTIARY</button>
+          <button id="codex-tab-glossary" type="button">GLOSSARY</button>
+          <button id="codex-tab-terrain" type="button">TERRAIN</button>
+        </div>
+        <div id="codex-body">
+          <div id="codex-index"></div>
+          <div id="codex-detail"></div>
+        </div>
+        <p id="codex-footer">RECLAIMED DATA PERSISTS BETWEEN RUNS</p>
+        <button id="codex-close" type="button">CLOSE</button>
+      </div>
+    </div>
+    <div id="history" class="hidden">
+      <div id="history-box">
+        <p id="history-title">RUN ARCHIVE</p>
+        <div id="history-rows"></div>
+        <button id="history-close" type="button">CLOSE</button>
+      </div>
+    </div>
     <div id="card-tip" class="hidden"></div>
+    <div id="glossary-pop" class="hidden"></div>
     <script type="module" src="/omnissiah-vanguard/src/main.ts"></script>
   </body>
 </html>
