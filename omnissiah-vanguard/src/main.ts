@@ -3888,4 +3888,300 @@ function enterIsClaimed(): boolean {
   return cardId !== undefined && isSelfCast(cardDef(cardId));
 }
 
-window.addEventListener
+window.addEventListener('keydown', (e) => {
+  presenter.skipPan();
+  const codexOpen = !codexPanel.classList.contains('hidden');
+  const historyOpen = !historyPanel.classList.contains('hidden');
+  if (e.key === 'Escape') {
+    if (historyOpen) {
+      closeHistory();
+      return;
+    }
+    if (codexOpen) {
+      closeCodex();
+      return;
+    }
+    if (!tutorialConfirmPanel.classList.contains('hidden')) {
+      if (menuGateClickRaced(null)) return;
+      armMenuGate();
+      tutorialConfirmPanel.classList.add('hidden');
+      return;
+    }
+    if (!optionsPanel.classList.contains('hidden')) {
+      optionsPanel.classList.add('hidden');
+      return;
+    }
+    if (escapeBlockingOverlay()) return;
+    cancelPending();
+  } else if (codexOpen) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+      codexSelected = nextCodexSelection(codexSelected, 1);
+      renderCodex();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      codexSelected = nextCodexSelection(codexSelected, -1);
+      renderCodex();
+    }
+  } else if (e.key === 'Enter' && enterIsClaimed()) {
+    e.preventDefault();
+    confirmPending();
+  }
+});
+
+function escapeBlockingOverlay(): boolean {
+  if (!deckViewerPanel.classList.contains('hidden')) {
+    closeDeckViewer();
+    return true;
+  }
+  if (!charterOverlay.classList.contains('hidden')) {
+    if (crusadeOffer !== null && performance.now() - crusadeOfferedAt < PANEL_INPUT_GRACE_MS) {
+      return true;
+    }
+    if (menuGateClickRaced(null)) return true;
+    armMenuGate();
+    if (crusadeReview !== null) {
+      closeCrusadeReview();
+      return true;
+    }
+    if (crusadeOffer !== null) {
+      declineCrusadeOffer();
+      return true;
+    }
+    acknowledgeCharter();
+    return true;
+  }
+  if (!newGameOverlay.classList.contains('hidden')) {
+    if (menuGateClickRaced(null)) return true;
+    declineNewGame();
+    return true;
+  }
+  if (!startOverlay.classList.contains('hidden')) return true;
+  if (tutorialController !== null) {
+    const lesson = tutorialController.currentLesson();
+    if (lesson !== null) {
+      if (lesson.advance.kind === 'continue') tutorialController.continueLesson();
+      return true;
+    }
+  }
+  if (!shrinePanel.classList.contains('hidden')) {
+    closeShrine();
+    return true;
+  }
+  if (!sanctumPanel.classList.contains('hidden')) {
+    leaveSanctum();
+    return true;
+  }
+  if (!rewardPanel.classList.contains('hidden')) {
+    declineReward();
+    return true;
+  }
+  if (!overlay.classList.contains('hidden')) {
+    openNewGamePrompt();
+    return true;
+  }
+  return openNewGamePrompt();
+}
+
+function runHasProgress(): boolean {
+  return game.run.fightsWon > 0 || game.run.chambersCleared > 0 || game.floorNumber > 1;
+}
+
+function tutorialWouldDiscardRun(): boolean {
+  return runAdopted
+    && game.mode !== 'won'
+    && game.mode !== 'lost'
+    && tutorialController === null;
+}
+
+function openNewGamePrompt(): boolean {
+  if (game.mode === 'combat' || game.mode === 'reward' || game.mode === 'sanctum') return false;
+  if (game.mode === 'explore' && runHasProgress()) return false;
+  if (runAdopted && game.mode !== 'won' && game.mode !== 'lost') return false;
+  if (!startOverlay.classList.contains('hidden')) return false;
+  if (loadHistory(localStorage).length > 0) {
+    newGameActions.insertBefore(directDeploymentButton, beginTrainingButton);
+  }
+  if (newGameOverlay.classList.contains('hidden')) {
+    newGameTrainingNote.classList.toggle('hidden', !consumeTutorialPending(localStorage));
+  }
+  newGameOverlay.classList.remove('hidden');
+  return true;
+}
+
+function menuGateRaced(): boolean {
+  return performance.now() - menuGateArmedAt < MENU_INPUT_GRACE_MS;
+}
+
+function menuGateClickRaced(target: EventTarget | null): boolean {
+  if (!menuGateRaced()) {
+    if (messages.current() === MENU_GATE_HINT) messages.clearOverride();
+    return false;
+  }
+  flashError(MENU_GATE_HINT);
+  const button = target as HTMLElement | null;
+  if (button?.classList) {
+    button.classList.remove('gate-flash');
+    void button.offsetWidth;
+    button.classList.add('gate-flash');
+  }
+  return true;
+}
+
+function armMenuGate(): void {
+  menuGateArmedAt = performance.now();
+}
+
+function armBoardCloseGrace(): void {
+  boardCloseGraceUntil = performance.now() + PANEL_INPUT_GRACE_MS;
+}
+
+beginTrainingButton.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  newGameOverlay.classList.add('hidden');
+  runAdopted = true;
+  startTutorial();
+});
+
+directDeploymentButton.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  newGameOverlay.classList.add('hidden')
+  runAdopted = true;
+  if (game.mode !== 'explore') newRun();
+  else {
+    hideMenuOverlays();
+    closeCrusadeOffer();
+  }
+  persistSnapshot();
+});
+
+function declineNewGame(): void {
+  newGameOverlay.classList.add('hidden');
+  persistSave();
+}
+
+newGameDeclineButton.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  declineNewGame();
+});
+
+function acknowledgeCharter(): void {
+  charterAcknowledged = true;
+  charterOverlay.classList.add('hidden');
+  if (crusadeOfferPending) showCrusadeOffer();
+  else refreshCharterChrome();
+}
+
+charterAccept.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  armMenuGate();
+  if (crusadeReview !== null) {
+    closeCrusadeReview();
+    return;
+  }
+  if (crusadeOffer !== null) {
+    acceptCrusadeOffer();
+    return;
+  }
+  acknowledgeCharter();
+})
+
+crusadeDecline.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  armMenuGate();
+  declineCrusadeOffer();
+});
+
+replayTutorialButton.addEventListener('click', () => {
+  if (!tutorialConfirmPanel.classList.contains('hidden')) return;
+  if (tutorialWouldDiscardRun()) {
+    armMenuGate();
+    tutorialConfirmPanel.classList.remove('hidden');
+    return;
+  }
+  optionsPanel.classList.add('hidden');
+  startTutorial();
+});
+
+tutorialConfirmAccept.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  armMenuGate();
+  tutorialConfirmPanel.classList.add('hidden');
+  optionsPanel.classList.add('hidden');
+  startTutorial();
+});
+
+tutorialConfirmCancel.addEventListener('click', (e) => {
+  if (menuGateClickRaced(e.target)) return;
+  armMenuGate();
+  tutorialConfirmPanel.classList.add('hidden');
+});
+
+restartButton.addEventListener('click', () => {
+  if (overlay.classList.contains('hidden')) return;
+  openNewGamePrompt();
+});
+
+function disarmAbandon(): void {
+  abandonArmed = false;
+  abandonButton.textContent = 'ABANDON';
+  abandonButton.classList.remove('armed');
+}
+
+resumeButton.addEventListener('click', () => {
+  if (!pendingResume) return;
+  const fresh = readSaveOutcome(localStorage);
+  const saved = fresh.kind === 'loaded' && fresh.save.lost !== true ? fresh.save : pendingResume;
+  pendingResume = null;
+  disarmAbandon();
+  startOverlay.classList.add('hidden');
+  messages.clearOverride();
+  resumeRun(saved);
+});
+
+abandonButton.addEventListener('click', () => {
+  if (pendingResume === null) {
+    flashError(NOTHING_TO_ABANDON_MESSAGE);
+    return;
+  }
+  if (!abandonArmed) {
+    abandonArmed = true;
+    abandonButton.textContent = 'ABANDON - CLICK AGAIN TO BURY THE RUN';
+    abandonButton.classList.add('armed');
+    return;
+  }
+  disarmAbandon();
+  clearSave(localStorage);
+  clearTutorialPending(localStorage);
+  newRun();
+  openNewGamePrompt();
+});
+
+optionsToggle.addEventListener('click', () => {
+  refreshOptionsControls();
+  hideTip();
+  optionsPanel.classList.remove('hidden');
+  audio.play('optionsOpen');
+});
+
+optionsClose.addEventListener('click', () => {
+  optionsPanel.classList.add('hidden');
+});
+
+function codexKills(): Partial<Record<EnemyTypeId, number>> {
+  return addKillsByType(game.run.killsByType, viewState().killsByType);
+}
+
+function codexUnlockedNow(): Record<string, boolean> {
+  const encountered = new Set([
+    ...codexData.encountered,
+    ...Object.keys(game.run.encounteredByType),
+  ]);
+  return codexUnlocked(new Set(codexData.killed), codexKills(), encountered);
+}
+
+function paintTerrainPortrait(id: TerrainSampleKind): void {
+  const portrait = requireElement<HTMLCanvasElement>('terrain-portrait');
+  const pctx = portrait.getContext('2d');
+  if (!pctx) return;
+  drawTerrainSample(pctx, id, portrait.width);
+}
+
