@@ -101,7 +101,7 @@ import {
 } from './dungeon';
 import { drawEnemyPortrait, enemyHitRect, loadEnemyArt, loadRig, loadTurretArt } from './rig';
 import { loadPriest3DFrames } from './priest3d';
-import { PRIEST_FOOT_OFFSET, statusPipViews, tileFoot, WALL_HEIGHT, type FloaterView, type GlowView, type TileTint, type UnitView } from './render';
+import { PRIEST_FOOT_OFFSET, statusPipViews, tileFoot, WALL_HEIGHT, type FloaterView, type GlowView, type TileTint, type UnitView, GlowView } from './render';
 import { setForcedReducedMotion } from './rig';
 import {
   clearSave,
@@ -4821,4 +4821,219 @@ function openRewards(context: RewardContext, pending?: PendingRewardData): void 
     : { context, cards: rolled, shop: shopVisit };
   renderGenetor();
   rewardPanel.classList.remove('hidden');
+}
+
+function declineReward(): void {
+  if (rewardPanel.classList.contains('hidden') || runIsDead()) return;
+  const leave = rewardLeave;
+  if (leave === null) return;
+  audio.play('uiTick');
+  rewardLeave = null;
+  leave();
+}
+
+declineButton.addEventListener('click', () => {
+  declineReward();
+});
+
+function closeDeckViewer(): void {
+  showDeckViewer(false);
+}
+
+deckViewerClose.addEventListener('click', () => {
+  closeDeckViewer();
+});
+
+resize();
+window.addEventListener('resize', resize);
+new ResizeObserver(fitCamera).observe(canvas);
+function watchDevicePixelRatio(onChange: () => void): void {
+  if (typeof window.matchMedia !== 'function') return;
+  const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  query.addEventListener('change', () => {
+    watchDevicePixelRatio(onChange);
+    onChange();
+  }, { once: true });
+}
+watchDevicePixelRatio(resize);
+await Promise.all([loadRig(), loadEnemyArt(), loadTurretArt(), loadBoardTextures()]);
+loadPriest3DFrames().catch(() => {});
+applyOptions();
+const saveOutcome = readSaveOutcome(localStorage);
+function adoptMigratedSave(save: SaveData): void {
+  appendRunLog('SAVE MIGRATED - THE MACHINE-SPIRIT ADAPTS');
+  for (const note of save.migrationNotes ?? []) appendRunLog(note);
+  writeSave(localStorage, save);
+}
+if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
+  restoreSavedRun(saveOutcome.save);
+  pendingResume = saveOutcome.save;
+  startOverlayRun.textContent = resumeIdentityLine(saveOutcome.save);
+  startOverlay.classList.remove('hidden');
+  refreshCharterChrome();
+  if (saveOutcome.save.migrated === true) adoptMigratedSave(saveOutcome.save);
+} else {
+  newRun();
+  if (saveOutcome.kind === 'loaded' && saveOutcome.save.migrated === true) {
+    adoptMigratedSave(saveOutcome.save);
+  }
+  if (saveOutcome.kind === 'corrupt') {
+    appendRunLog('THE SAVE IS CORRUPT - A NEW RUN BEGINS');
+    say('THE SAVE IS CORRUPT - A NEW RUN BEGINS');
+  } else if (saveOutcome.kind === 'outdated') {
+    appendRunLog('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
+    say('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
+  }
+  openNewGamePrompt();
+}
+
+let last = performance.now();
+
+const EMPTY_TARGETS: CastTargeting = { tiles: new Set(), enemies: new Set() };
+let targetsCache: { cardId: string; version: number; targets: CastTargeting } | null = null;
+const EMPTY_REACHABLE: Set<string> = new Set();
+const EMPTY_GATE_TILES: Set<string> = new Set();
+let reachableSet = new Set<string>();
+let reachableSource: ReadonlyMap<string, GridPos[]> | null = null;
+let sanctifiedCache: { version: number; state: CombatState; set: Set<string> } | null = null;
+let timedHazardsCache: { version: number; state: CombatState; set: Set<string> } | null = null;
+let gravWellCache: { version: number; state: CombatState; set: Set<string> } | null = null;
+
+function castTargets(vs: CombatState, selectedId: string | undefined): CastTargeting {
+  if (selectedId === undefined || game.mode !== 'combat') {
+    targetsCache = null;
+    return EMPTY_TARGETS;
+  }
+  if (targetsCache !== null && targetsCache.cardId === selectedId && targetsCache.version === stateVersion) {
+    return targetsCache.targets;
+  }
+  const targets = castTargeting(vs, selectedId);
+  targetsCache = { cardId: selectedId, version: stateVersion, targets };
+  return targets;
+}
+
+const LEGAL_PULSE_SECONDS = 0.5;
+letLegalPulse: GlowView[] = [];
+
+function armedLegalKeys(vs: CombatState, selectedId: string | undefined): string[] {
+  if (selectedId === undefined || game.mode !== 'combat' || vs.turn !== 'player') return [];
+  if (pending?.kind === 'cast' && pending.cardId === selectedId) {
+    return legalTargetKeys(vs, pending, cardDef(selectedId));
+  }
+  const targeting = castTargets(vs, selectedId);
+  return [...targeting.tiles, ...targeting.enemies];
+}
+
+function legalTargetingFor(vs: CombatState, keys: string[]): CastTargeting {
+  const targeting: CastTargeting = { tiles: new Set(), enemies: new Set() };
+  for (const key of keys) {
+    const g = gridFromKey(key);
+    const enemy = vs.enemies.some((e) => e.hp > 0 && e.pos.x === g.x && e.pos.y === g.y);
+    (enemy ? targeting.enemies : targeting.tiles).add(key);
+  }
+  return targeting;
+}
+
+function unionSet(base: Set<string>, extra: Set<string>): Set<string> {
+  return extra.size === 0 ? base : new Set([...base, ...extra]);
+}
+
+function armedPulseGlow(vs: CombatState, cardId: string, now: number): GlowView[] {
+  const visible = fightVisibility(vs);
+  const keys = armedLegalKeys(vs, cardId).filter((key) => visible.has(key));
+  const age = (now / 1000 / LEGAL_PULSE_SECONDS) % 1;
+  return keys.map((key) => ({ grid: gridFromKey(key), color: BRASS, age }));
+}
+
+function stagedForecast(
+  vs: CombatState,
+  selectedId: string | undefined,
+): { unitId: string; text: string } | null {
+  if (selectedId === undefined || vs.turn !== 'player' || hoverGrid === null) return null;
+  const enemy = enemyAt(hoverGrid);
+  if (!enemy) return null;
+  const card = cardDef(selectedId);
+  if (card.effect.kind !== 'damage') return null;
+  const forecast = forecastCastDamage(vs, card, enemy.id);
+  if (forecast === null) return null;
+  const hpAfter = Math.max(0, enemy.hp - forecast.total);
+  const modifiers = [
+    ...(forecast.rear ? ['REAR'] : []),
+    ...damageBoostSources(vs, card),
+  ].join(' - ');
+  const hpPair = `${enemy.hp} -> ${hpAfter}`;
+  return { unitId: enemy.id, text: modifiers.length > 0 ? `${hpPair}\n${modifiers}` : hpPair };
+}
+
+function withForecastLabel(
+  units: UnitView[],
+  forecast: { unitId: string; text: string },
+): UnitView[] {
+  return units.map((unit) => unit.id === forecast.unitId
+    ? { ...unit, label: unit.label === null ? forecast.text : `${unit.label} - ${forecast.text}` }
+    : unit);
+}
+
+function gridFromKey(key: string): GridPos {
+  const [x, y] = key.split(',');
+  return { x: Number(x), y: Number(y) };
+}
+
+function glowTilesFromTargeting(targets: CastTargeting): GridPos[] {
+  const tiles: GridPos[] = [];
+  for (const key of targets.tiles) tiles.push(gridFromKey(key));
+  for (const key of targets.enemies) {
+    if (!targets.tiles.has(key)) tiles.push(gridFromKey(key));
+  }
+  return tiles;
+}
+
+function tutorialGlowState(vs: CombatState, targets: CastTargeting): TutorialGlowState {
+  const cardStaged = selectedSlot !== null || pending?.kind === 'cast';
+  return {
+    lessonId: tutorialController?.currentLesson()?.id ?? null,
+    cardStaged,
+    stagedTargets: cardStaged ? glowTilesFromTargeting(targets) : [],
+    player: vs.player.pos,
+    reachable: reachableTiles(),
+  };
+}
+
+function reachableTiles(): Set<string> {
+  if (selectedSlot !== null || presenter.busy) return EMPTY_REACHABLE;
+  const source = game.mode === 'combat' ? paths : explorePaths;
+  if (source !== reachableSource) {
+    reachableSet = new Set(source.keys());
+    reachableSource = source;
+  }
+  return reachableSet
+}
+
+function sanctifiedTiles(vs: CombatState): Set<string> {
+  if (sanctifiedCache === null || sanctifiedCache.version !== stateVersion || sanctifiedCache.state !== vs) {
+    sanctifiedCache = { version: stateVersion, state: vs, set: new Set(vs.sanctified) };
+  }
+  return sanctifiedCache.set;
+}
+
+function timedHazardTiles(vs: CombatState): Set<string> {
+  if (timedHazardsCache === null || timedHazardsCache.version !== stateVersion || timedHazardsCache.state !== vs) {
+    timedHazardsCache = {
+      version: stateVersion,
+      state: vs,
+      set: new Set(vs.timedHazards.map((h) => h.tile)),
+    };
+  }
+  return timedHazardsCache.set;
+}
+
+function gravWellTileSet(vs: CombatState): Set<string> {
+  if (gravWellCache === null || gravWellCache.version !== stateVersion || gravWellCache.state !== vs) {
+    gravWellCache = {
+      version: stateVersion,
+      state: vs,
+      set: vs.gravWell && vs.gravWell.turnsLeft > 0 ? gravWellTiles(vs.gravWell.center) : new Set(),
+    };
+  }
+  return gravWellCache.set;
 }
