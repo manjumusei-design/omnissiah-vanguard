@@ -3665,5 +3665,227 @@ function handActionBlocked(): boolean {
 
 function flashUnaffordableSelect(cardId: string): void {
   const vs = viewState();
-  
+  if (vs.energy >= riteCost(vs, cardDef(cardId))) return;
+  flashError('NOT ENOUGH ENERGY');
 }
+
+const handHandlers: HandHandlers = {
+  canBegin() {
+    return canAct();
+  },
+  onLift(slot, cardId) {
+    if (handSelectBlocked()) return;
+    if (pending !== null) cancelPending();
+    selectedSlot = slot;
+    flashUnaffordableSelect(cardId);
+    audio.play('servoClick');
+  },
+  onLand(slot, cardId) {
+    if (pending?.kind === 'cast' && pending.cardId === cardId) return;
+    if (selectedSlot === slot) {
+      selectedSlot = null;
+      refreshHud();
+    }
+  },
+  onDrop(slot, cardId, canvasX, canvasY) {
+    if (handActionBlocked()) return;
+    const spriteGrid = enemySpriteGridAt(canvasX, canvasY);
+    attemptCast(
+      slot,
+      cardId,
+      castClickGrid(toGrid(boardPoint(canvasX, canvasY)), spriteGrid, cardId),
+    );
+  },
+  onSelect(slot, cardId) {
+    if (handSelectBlocked()) return;
+    if (awaitingSecondPlacement()) {
+      flashError('CONFIRM OR CANCEL THE STAGED ACTION FIRST');
+      return;
+    }
+    if (pending !== null) cancelPending();
+    const wasSelected = selectedSlot === slot;
+    selectedSlot = wasSelected ? null : slot;
+    if (!wasSelected) flashUnaffordableSelect(cardId);
+    audio.play('servoClick');
+    refreshHud();
+  },
+  onSelfCast(slot, cardId) {
+    if (handActionBlocked() || !isSelfCast(cardDef(cardId))) return;
+    attemptCast(slot, cardId, viewState().player.pos);
+    if (pending?.kind === 'cast' && pending.cardId === cardId && !awaitingSecondPlacement()) {
+      confirmPending();
+    }
+  },
+  onLockedSelect() {
+    if (handSelectBlocked()) return;
+    flashError(SCRAMBLE_LOCK_MESSAGE);
+  },
+};
+
+endTurnButton.addEventListener('click', () => requestEndTurn());
+
+threatButton.addEventLisatener('click', () => {
+  showThreat = !threatShown();
+  refreshThreatButton();
+});
+
+confirmButton.addEventListener('click', () => confirmPending());
+cancelButton.addEventListener('click', () => cancelPending());
+
+function chargePlaybackEvents(events: readonly CombatEvent[]): CombatEvent[] {
+  return events.map((event) =>
+    event.type === 'chargeStrike'
+      ? { type: 'damage', unitId: event.targetUnitId, amount: event.amount, killed: event.killed }
+      : event,
+  );
+}
+
+const chargeTargetPos = new Map<string, GridPos>();
+let chargeFloaters: FloaterView[] = [];
+
+function chargeTargetTiles(vs: CombatState): Set<string> {
+  const tiles = new Set<string>();
+  for (const charge of vs.pendingCharges) {
+    const enemy = vs.enemies.find((e) => e.id === charge.targetUnitId && e.hp > 0);
+    if (!enemy) continue;
+    tiles.add(tileKey(enemy.pos.x, enemy.pos.y));
+    chargeTargetPos.set(charge.targetUnitId, { ...enemy.pos });
+  }
+  if (vs.pendingCharges.length === 0) chargeTargetPos.clear();
+  return tiles;
+}
+
+function playChargeFizzles(events: readonly CombatEvent[]): void {
+  for (const event of events) {
+    if (event.type !== 'chargeFizzle') continue;
+    const pos = chargeTargetPos.get(event.targetUnitId);
+    if (!pos) continue;
+    const s = toScreen(pos);
+    chargeFloaters.push({
+      pos: { x: s.x, y: s.y - FIZZLE_FLOAT_LIFT },
+      text: 'FIZZLE',
+      color: ASH_GRAY,
+      outline: NEAR_BLACK,
+      age: 0,
+    });
+  }
+}
+
+function beginPlayerTurnHand(): void {
+  queuedEndTurn.clear();
+  const drawn = drawCards(viewState(), runRng);
+  const locked = scrambleHand(drawn, runRng);
+  replaceState(locked);
+  audio.play('cardDraw');
+  if (locked.pendingTelegraph?.escapable === false) messages.setBase(NO_ESCAPE_MESSAGE);
+  turnStartDraws.settleDrawn(locked.turnCount);
+  if (game.activeFight && stormRearms(game.run.floorModifier, viewState().turnCount)) {
+    game.consoleIntel = true;
+    game.scanArmed = false;
+  }
+  refreshHud();
+}
+
+function requestEndTurn(): void {
+  if (canAct()) {
+    queuedEndTurn.click(endTurnAction, true, false);
+    return;
+  }
+  if (presenter.busy && game.mode === 'combat' && viewState().turn === 'player'
+    && startOverlay.classList.contains('hidden')) {
+    if (playerActionPlaying) {
+      queuedEndTurn.click(endTurnAction, false, true);
+    }
+    flashError(WAIT_BUSY_MESSAGE);
+    return;
+  }
+  endTurnAction();
+}
+
+function endTurnAction(): void {
+  if (!canAct()) {
+    if (!startOverlay.classList.contains('hidden')) flashError(RESUME_GATE_MESSAGE);
+    return;
+  }
+  cancelPending();
+  emitTutorial('end-turn');
+  selectedSlot = null;
+  messages.setBase('');
+  const ended = endPlayerTurn(viewState(), runRng);
+  replaceState(ended.state);
+  setIntegrity(ended.state.player.hp, playerMaxHp(ended.state), ended.state.player.armor);
+  paths = new Map();
+  if (ended.state.turn === 'lost') {
+    applyPartsDeltas(ended.events);
+    presenter.play(ended.events, ended.state, {}, () => {
+      refreshHud();
+      loseRun();
+    });
+    return;
+  }
+  const result = enemyTurn(ended.state, runRng);
+  const events = [...ended.events, ...result.events];
+  applyPartsDeltas(events);
+  if (!game.statusPrimerSeen
+    && events.some((e) => e.type === 'status' && e.unitId === 'player')) {
+    game.statusPrimerSeen = true;
+    appendRunLog(MECHANIC_PRIMERS.status);
+  }
+  for (const event of events) {
+    if (event.type === 'boardMutate') applyBoardMutation(result.state.board, event);
+  }
+  const sentinelLegions = result.events.some(
+    (e) => e.type === 'reassemble'
+      && result.state.enemies.some((f) => f.id === e.unitId && f.typeId === 'sentinel'),
+  );
+  if (sentinelLegions) {
+    say('THE SENTINEL AWAKENS ITS LEGIONS');
+    if (game.run.sentinelPhase2Survived !== true) {
+      game.run = { ...game.run, sentinelPhase2Survived: true };
+      persistCodex();
+    }
+  }
+  audio.cueBossRoar(sentinelLegions);
+  if (events.some((e) => e.type === 'telegraph')) audio.play('telegraphPulse');
+  const corruptedTick = result.state.player.statuses.some((s) => s.id === 'corrupted')
+    && events.some((e) => e.type === 'damage' && e.unitId === 'player' && e.amount > 0);
+  if (corruptedTick) audio.play('statusTick');
+  if (
+    result.events.some(
+      (e) => e.type === 'reassemble'
+        && result.state.enemies.some((f) => f.id === e.unitId && f.typeId === 'congregation-core'),
+    )
+  ) {
+    say(CRANZ_SINGS);
+    appendRunLog(CRANZ_SINGS);
+  }
+  enemyPhasePlaying = true;
+  playerActionPlaying = false;
+  messages.setPhase('THE TOMB ANSWERS - ENEMY TURN');
+  audio.play('sealStamp');
+  replaceState(result.state);
+  setIntegrity(result.state.player.hp, playerMaxHp(result.state), result.state.player.armor);
+  audio.cueLowIntegrity(result.state.player.hp / playerMaxHp(result.state));
+  presenter.play(chargePlaybackEvents(events), result.state, {}, () => {
+    playChargeFizzles(events);
+    enemyPhasePlaying = false;
+    messages.setPhase(null);
+    const cur = viewState();
+    if (cur.turn !== 'player' || cur.player.hp <= 0) {
+      afterAction();
+      return;
+    }
+    beginPlayerTurnHand();
+  });
+}
+
+function enterIsClaimed(): boolean {
+  if (game.mode !== 'combat') return false;
+  if (presenter.busy || pending !== null) return true;
+  const slot = selectedSlot;
+  if (slot === null) return false;
+  const cardId = viewState().hand[slot];
+  return cardId !== undefined && isSelfCast(cardDef(cardId));
+}
+
+window.addEventListener
