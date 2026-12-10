@@ -4694,3 +4694,131 @@ function buyGenetorOffer(offer: ShopOffer): void {
   renderGenetor();
   persistSave();
 }
+
+function buyPurgePick(cardId: string): void {
+  if (shopVisit === null || shopVisit.bought.includes('purge')) return;
+  const purgeCost = genetorPrice(SHOP_PRICES.purge, game.run.crusade);
+  if (game.run.parts < purgeCost) return;
+  game.run = payParts(game.run, purgeCost);
+  audio.play('tradeChime');
+  game.run = purgeCard(game.run, cardId);
+  shopVisit.bought.push('purge');
+  explore = makeExploreState();
+  setDeckLabel(game.run.deck.length, DECK_CAP);
+  refreshHud();
+  renderGenetor();
+  persistSave();
+  say(`${cardDef(cardId).name} purged from the deck`);
+}
+
+function openPurgeViewer(): void {
+  requireElement('deck-viewer-title').textContent = 'PURGE A RITE';
+  renderUpgradeRows(
+    requireElement('deck-viewer-list'),
+    game.run.deck,
+    game.run,
+    null,
+    buyPurgePick,
+    false,
+  );
+  showDeckViewer(true);
+}
+
+function openRewards(context: RewardContext, pending?: PendingRewardData): void {
+  if (context === 'conclave') {
+    audio.play('conclaveBell');
+    game.mode = 'reward';
+  }
+  messages.setBase('');
+  messages.clearOverride();
+  setDeckLabel(game.run.deck.length, DECK_CAP);
+  rewardTitle.textContent = context === 'conclave'
+    ? 'THE CONCLAVE BARTERS'
+    : 'SPOILS OF THE VICTORIOUS';
+  const floorHasVent = game.floor.board.some((row) => row.includes('vent'));
+  const visit = pending === undefined && context === 'conclave'
+    ? rollConclaveVisit(game.run, Math.random, game.floorNumber, floorHasVent)
+    : null;
+  const rolled = pending
+    ? pending.cards
+    : visit === null
+      ? rollRewards(
+        game.run.fightsWon,
+        game.run.relics,
+        game.run.deck,
+        Math.random,
+        game.floorNumber,
+        { crusade: game.run.crusade, floorHasVent },
+      )
+      : visit.cards;
+  mountStancePrimer(rolled);
+  if (rolled.length === 0 && context === 'fight') {
+    closeFight();
+    say('Deck at cap - the forge offers nothing');
+    return;
+  }
+  const conclaveRoom = context === 'conclave'
+    ? game.floor.rooms.find((room) => room.type === 'conclave')
+    : undefined;
+  const leave = context === 'fight'
+    ? () => {
+      closeFight();
+      offerFirstCrusade();
+    }
+    : () => {
+      armBoardCloseGrace();
+      if (conclaveRoom !== undefined) {
+        const key = conclaveKey(conclaveRoom.id);
+        if (!game.usedConclaves.includes(key)) game.usedConclaves.push(key);
+      }
+      game.pendingReward = null;
+      if (game.mode === 'reward') game.mode = 'explore';
+      rewardPanel.classList.add('hidden');
+      persistSave();
+    };
+  const remaining = [...rolled];
+  const take = (id: string): void => {
+    if (rewardPanel.classList.contains('hidden') || runIsDead()) return;
+    audio.play('blessChime');
+    const pick = rolled.find((reward) => reward.id === id)!;
+    game.run = pick.kind === 'card' ? addReward(game.run, id) : addRelic(game.run, id);
+    const platesTaken = pick.kind === 'relic' && id === 'bionic-plates';
+    if (platesTaken) {
+      applyBionicPlates();
+      refreshHud();
+    }
+    if (context === 'conclave') {
+      const index = remaining.indexOf(pick);
+      if (index >= 0) remaining.splice(index, 1);
+      game.pendingReward = { context, cards: remaining, shop: shopVisit! };
+      setDeckLabel(game.run.deck.length, DECK_CAP);
+      setRewardCards(rewardChoices(remaining), { onTake: take }, game.run.upgrades);
+      persistSave();
+    } else {
+      leave();
+    }
+    if (platesTaken) say('Bionic plates installed - +3 integrity');
+    else if (pick.kind === 'relic' && id === 'potentia-coil') say(potentiaCoilLine());
+  };
+  rewardLeave = leave;
+  setRewardCards(
+    rewardChoices(rolled),
+    { onTake: take },
+    game.run.upgrades,
+  );
+  shopVisit = context === 'conclave'
+    ? pending?.shop ?? {
+        offers: [
+          ...visit!.shop.offers
+            .map((offer) => ({ ...offer, cost: genetorPrice(offer.cost, game.run.crusade) })),
+          { kind: 'restore' as const, cost: genetorPrice(SHOP_PRICES.restore, game.run.crusade) },
+        ],
+        bought: [],
+      }
+    : null;
+  game.pendingReward = shopVisit === null
+    ? { context, cards: rolled }
+    : { context, cards: rolled, shop: shopVisit };
+  renderGenetor();
+  rewardPanel.classList.remove('hidden');
+}
