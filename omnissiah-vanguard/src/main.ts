@@ -5274,3 +5274,615 @@ function frameStage(dt: number, now: number): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
+interface WoundEnemyReport {
+  found: boolean;
+  wounds: number;
+  killed: boolean;
+  reassembled: boolean;
+  hp: number | null;
+}
+
+interface OmvTestHook {
+  load(setup: {
+    deck: string[];
+    hand: string[];
+    energy?: number;
+    hp?: number;
+    armor?: number;
+    facing?: number;
+    dungeon?: boolean;
+    upgrades?: Record<string, UpgradeKind>;
+    placements?: { typeId: EnemyTypeId; pos: GridPos; elite?: boolean; facing?: CombatState['player']['facing']; affix?: AffixId }[];
+  }): void;
+  give(cardId: string): void;
+  rewards(): void;
+  startFight(fightNumber: number): void;
+  grantRelic(id: string): void;
+  enterRoom(index: number): void;
+  clearChambers(exceptIndex?: number): void;
+  grantParts(amount: number): void;
+  walk(dx: number, dy: number): { ok: boolean; dest?: GridPos; len?: number; error?: string; tile?: GridPos };
+  tileStatus(x: number, y: number): string | null;
+  sanctum(): void;
+  sanctumHeal(): void;
+  sanctumPick(cardId: string): void;
+  sanctumKind(kind: UpgradeKind): void;
+  sanctumApply(kind: UpgradeKind): void;
+  sanctumDescend(): void;
+  shrine(): void;
+  shrinePick(cardId: string): void;
+  shrineKind(kind: UpgradeKind): void;
+  shrineApply(kind: UpgradeKind): void;
+  shrineFuse(cardAId: string, cardBId: string): void;
+  shrinePurge(cardId: string): void;
+  conclave(): void;
+  codex(entryId?: string): void;
+  wound(amount: number): void;
+  cast(cardId: string, targetUnitId: string | null, targetTile: { x: number; y: number } | null, extraTile?: { x: number; y: number } | null, extraUnitId?: string | null): { ok: boolean; error?: string };
+  jumpFloor(floorNumber: number): { ok: boolean; error?: string };
+  drain(): void;
+  teleport(x: number, y: number): { ok: boolean; error?: string };
+  woundEnemy(unitId: string, amount: number): WoundEnemyReport;
+  endTurn(): void;
+  seedRng(n: number): void;
+  cue(cueId: string): boolean;
+  read(): unknown;
+  exportState?(): string;
+  importState?(json: string): void;
+}
+
+const gameStorageKeys = [SAVE_KEY, CODEX_KEY, BEST_KEY, HISTORY_KEY, OPTIONS_KEY] as const;
+
+declare global {
+  interface Window {
+    __omvTest?: OmvTestHook;
+    __omvBooted?: boolean;
+  }
+}
+
+function blockingOverlayId(): string | null {
+  if (!charterOverlay.classList.contains('hidden')) {
+    if (crusadeReview !== null) return 'crusade-review';
+    return 'charter';
+  }
+  if (!startOverlay.classList.contains('hidden')) return 'start-overlay';
+  if (!newGameOverlay.classList.contains('hidden')) return 'new-game';
+  if (!tutorialConfirmPanel.classList.contains('hidden')) return 'tutorial-confirm';
+  if (tutorialController !== null) return 'tutorial-overlay';
+  if (!overlay.classList.contains('hidden')) return 'overlay';
+  if (!historyPanel.classList.contains('hidden')) return 'history';
+  if (!codexPanel.classList.contains('hidden')) return 'codex';
+  if (!optionsPanel.classList.contains('hidden')) return 'options';
+  if (!deckViewerPanel.classList.contains('hidden')) return 'deck-viewer';
+  if (!sanctumPanel.classList.contains('hidden')) return 'sanctum';
+  if (!shrinePanel.classList.contains('hidden')) return 'shrine';
+  if (!rewardPanel.classList.contains('hidden')) return 'reward';
+  return null;
+}
+
+const omvTestHook: OmvTestHook = {
+  load(setup) {
+    if (setup.upgrades) game.run = { ...game.run, upgrades: { ...setup.upgrades } };
+    const combat = createCombat(
+      makeDemoBoard(),
+      SPAWN,
+      setup.placements ?? demoEnemyPlacements(),
+      setup.deck,
+      game.run.relics,
+      undefined,
+      game.run.upgrades,
+      game.run.fusedCards,
+      game.run.crusade,
+    );
+    combat.hand = [...setup.hand];
+    combat.energy = setup.energy ?? energyPerTurn(combat);
+    combat.player.hp = setup.hp ?? playerMaxHp(combat);
+    combat.player.armor = setup.armor ?? 0;
+    combat.player.facing = (setup.facing ?? 2) as CombatState['player']['facing'];
+    game.activeFight = combat;
+    game.pendingReward = null;
+    resetKillTally();
+    invalidateTileLayer();
+    stateVersion++;
+    demoFight = setup.dungeon !== true;
+    doorGrates = [];
+    game.doorsOpen = false;
+    game.mode = 'combat';
+    selectedSlot = null;
+    clearPending();
+    fightFrameMinFootY = null;
+    presenter.reset(combat);
+    overlay.classList.add('hidden');
+    rewardPanel.classList.add('hidden');
+    restartButton.textContent = 'BEGIN AGAIN';
+    refreshHud();
+  },
+  give(cardId: string) {
+    viewState().hand.push(cardId);
+    refreshHud();
+  },
+  rewards() {
+    openRewards('fight');
+  },
+  startFight(fightNumber: number) {
+    if (game.mode === 'won' || game.mode === 'lost') return;
+    completeDescend();
+    const safeFight = Number.isInteger(fightNumber) && fightNumber >= 1
+      ? fightNumber
+      : game.run.fightsWon + 1;
+    game.run = { ...game.run, fightsWon: safeFight - 1 };
+    const room = game.floor.rooms.find((r) => r.type === 'combat' && r.cleared !== true);
+    if (!room) return;
+    game.playerGrid = { ...room.center };
+    explore = makeExploreState();
+    presenter.reset(explore);
+    beginRoomFight(room, game.playerGrid);
+  },
+  grantRelic(id: string) {
+    game.run = addRelic(game.run, id);
+    viewState().relics.push(id);
+    refreshHud();
+  },
+  codex(entryId?: string) {
+    if (entryId === undefined) openCodex();
+    else openCodexAt(entryId);
+  },
+  enterRoom(index: number) {
+    completeDescend();
+    const room = game.floor.rooms[index];
+    if (!room || presenter.busy) return;
+    game.playerGrid = { ...room.center };
+    explore = makeExploreState();
+    presenter.reset(explore);
+    if (game.mode !== 'explore') {
+      game.activeFight = null;
+      game.doorsOpen = true;
+      game.pendingReward = null;
+      game.mode = 'explore';
+      overlay.classList.add('hidden');
+      rewardPanel.classList.add('hidden');
+      sanctumPanel.classList.add('hidden');
+      shrinePanel.classList.add('hidden');
+      restartButton.textContent = 'BEGIN AGAIN';
+    }
+    arrive(room.center, false, true);
+  },
+  clearChambers(exceptIndex?: number) {
+    game.floor.rooms.forEach((room, index) => {
+      if (room.type === 'combat' && index !== exceptIndex) room.cleared = true;
+    });
+  },
+  grantParts(amount: number) {
+    game.run = addParts(game.run, amount);
+    refreshPartsHud();
+  },
+  sanctum() {
+    enterSanctum();
+  },
+  sanctumHeal() {
+    sanctumHeal();
+  },
+  sanctumPick(cardId: string) {
+    openReclaimPicker();
+    selectReclaim(cardId);
+  },
+  sanctumKind(kind: UpgradeKind) {
+    if (reclaimCard === null) return;
+    reclaimKind = kind;
+    renderSanctumPicker();
+  },
+  sanctumApply(kind: UpgradeKind) {
+    if (reclaimCard !== null && reclaimKind !== kind) {
+      reclaimKind = kind;
+      renderSanctumPicker();
+    }
+    applyReclaim(kind);
+  },
+  sanctumDescend() {
+    sanctumDescend();
+  },
+  shrine() {
+    if (game.mode !== 'explore' || !shrinePanel.classList.contains('hidden')) return;
+    const pos =
+      game.floor.board.flatMap((row, y) =>
+        row.map((tile, x) => (tile === 'shrine' ? { x, y } : null)).filter((p) => p !== null),
+      )[0] ??
+      game.floor.rooms.find((r) => r.type === 'shrine')?.center;
+    if (!pos) {
+      say('NO SHRINE STANDS HERE');
+      return;
+    }
+    game.playerGrid = { ...pos };
+    explore = makeExploreState();
+    presenter.reset(explore);
+    openShrine(tileKey(pos.x, pos.y));
+  },
+  shrinePick(cardId: string) {
+    shrineSelect(cardId);
+  },
+  shrineKind(kind: UpgradeKind) {
+    if (reclaimCard === null) return;
+    reclaimKind = kind;
+    renderShrinePicker();
+  },
+  shrineApply(kind: UpgradeKind) {
+    if (reclaimCard !== null && reclaimKind !== kind) {
+      reclaimKind = kind;
+      renderShrinePicker();
+    }
+    applyShrine(kind);
+  },
+  shrineFuse(cardAId: string, cardBId: string) {
+    if (shrinePanel.classList.contains('hidden') || shrineKey === null) return;
+    resetFusionPicks();
+    reclaimFusing = true;
+    reclaimFusionFirst = cardAId;
+    reclaimCard = cardBId;
+    reclaimKind = null;
+    renderShrinePicker();
+    applyFusion();
+  },
+  shrinePurge(cardId: string) {
+    shrinePurgePick(cardId);
+  },
+  conclave() {
+    if (game.mode !== 'explore' || !rewardPanel.classList.contains('hidden')) return;
+    const room = game.floor.rooms.find((r) => r.type === 'conclave');
+    if (!room) return;
+    game.playerGrid = { ...room.center };
+    explore = makeExploreState();
+    presenter.reset(explore);
+    game.usedConclaves = game.usedConclaves.filter((id) => id !== conclaveKey(room.id));
+    openRewards('conclave');
+  },
+  wound(amount: number) {
+    if (game.activeFight) {
+      const vs = viewState();
+      const hp = Math.max(0, vs.player.hp - amount);
+      replaceState({ ...vs, player: { ...vs.player, hp }, turn: hp === 0 ? 'lost' : vs.turn });
+      game.playerHp = hp;
+      afterAction();
+      return;
+    }
+    game.playerHp = Math.max(1, game.playerHp - amount);
+    explore = makeExploreState();
+    refreshHud();
+  },
+  jumpFloor(floorNumber: number): { ok: boolean; error?: string } {
+    if (!Number.isInteger(floorNumber) || floorNumber < 1 || floorNumber > FINAL_FLOOR) {
+      return { ok: false, error: 'invalid-floor' };
+    }
+    cancelDescend();
+    game.floorNumber = floorNumber;
+    game.floor = generateFloor(floorNumber, Math.random, biomeFor(floorNumber));
+    panOffset.x = 0;
+    panOffset.y = 0;
+    game.playerGrid = { ...floorEntry(game.floor) };
+    rollFloorModifier();
+    for (const room of game.floor.rooms) {
+      if (room.type === 'combat') room.cleared = true;
+    }
+    if (game.mode !== 'explore') {
+      game.activeFight = null;
+      game.doorsOpen = true;
+      game.pendingReward = null;
+      game.mode = 'explore';
+      overlay.classList.add('hidden');
+      rewardPanel.classList.add('hidden');
+      sanctumPanel.classList.add('hidden');
+      restartButton.textContent = 'BEGIN AGAIN';
+    }
+    closeShrine();
+    game.explored = [];
+    game.revealed = new Map();
+    explore = makeExploreState();
+    game.playerHp = explore.player.hp;
+    floorTints = computeRoomTints(game.floor);
+    floorDecals = decalAt(game.floor);
+    invalidateTileLayer();
+    reveal(game.playerGrid);
+    selectedSlot = null;
+    clearPending();
+    presenter.reset(explore);
+    refreshHud();
+    persistSave();
+    return { ok: true };
+  },
+  teleport(x: number, y: number): { ok: boolean; error?: string } {
+    completeDescend();
+    const vs = viewState();
+    if (isBlocked(vs.board, x, y)) return { ok: false, error: 'blocked' };
+    if (vs.enemies.some((e) => e.hp > 0 && e.pos.x === x && e.pos.y === y)) {
+      return { ok: false, error: 'occupied' };
+    }
+    replaceState({ ...vs, player: { ...vs.player, pos: { x, y } } });
+    if (game.mode === 'explore') {
+      game.playerGrid = { x, y };
+      reveal(game.playerGrid);
+    }
+    presenter.reset(viewState());
+    refreshHud();
+    return { ok: true };
+  },
+  woundEnemy(unitId: string, amount: number): WoundEnemyReport {
+    let vs = viewState();
+    const target = vs.enemies.find((e) => e.id === unitId && e.hp > 0);
+    if (!target) return { found: false, wounds: 0, killed: false, reassembled: false, hp: null };
+    const events: CombatEvent[] = [];
+    let wounds = 0;
+    let reassembled = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const result = damageEnemy(vs, unitId, amount, Math.random);
+      if (result.state === vs) break;
+      replaceState(result.state);
+      applyPartsDeltas(result.events);
+      events.push(...result.events);
+      wounds += 1;
+      const bounced = result.events.some((e) => e.type === 'reassemble' && e.unitId === unitId);
+      if (bounced) reassembled = true;
+      const alive = result.state.enemies.find((e) => e.id === unitId && e.hp > 0);
+      if (!alive) {
+        presenter.play(events, result.state, {}, afterAction);
+        return { found: true, wounds, killed: true, reassembled, hp: null };
+      }
+      if (!bounced) break;
+      vs = result.state;
+    }
+    presenter.play(events, viewState(), {}, afterAction);
+    const final = viewState().enemies.find((e) => e.id === unitId);
+    return { found: true, wounds, killed: false, reassembled, hp: final ? final.hp : null };
+  },
+  drain() {
+    for (let i = 0; i < 400 && presenter.busy; i++) {
+      presenter.update(0.1, viewState().board);
+    }
+    if (!presenter.busy) presenter.snap(viewState());
+    queuedEndTurn.settle(requestEndTurn);
+  },
+  endTurn() {
+    requestEndTurn();
+  },
+  seedRng(n: number) {
+    game.rngState = n >>> 0;
+  },
+  cue(cueId: string): boolean {
+    if (!(CUE_IDS as readonly string[]).includes(cueId)) return false;
+    audio.play(cueId as CueId);
+    return true;
+  },
+  cast(cardId: string, targetUnitId: string | null, targetTile: { x: number; y: number } | null, extraTile?: { x: number; y: number } | null, extraUnitId?: string | null) {
+    return cast(cardId, targetUnitId, targetTile, extraTile ?? null, extraUnitId ?? null);
+  },
+  tileStatus(x: number, y: number): string | null {
+    return tileStatusLine(x, y);
+  },
+  walk(dx: number, dy: number): { ok: boolean; dest?: GridPos; len?: number; error?: string; tile?: GridPos } {
+    completeDescend();
+    if (game.mode !== 'explore' && !canLeaveSanctum()) return { error: 'mode', ok: false };
+    const paths = computeExplorePaths();
+    const t = { x: game.playerGrid.x + dx, y: game.playerGrid.y + dy };
+    const path = paths.get(tileKey(t.x, t.y));
+    if (!path) return { error: 'unreachable', tile: t, ok: false };
+    beginExploreMove(path);
+    return { ok: true, dest: t, len: path.length };
+  },
+  read() {
+    const limitations: string[] = [];
+    const vs = viewState();
+    const pAnim = (presenter as unknown as { anims: Map<string, { facingDeg: number; facing: number }> })
+      .anims.get('player');
+    const codexUnlocks = codexUnlockedNow();
+    const fields: Record<string, () => unknown> = {
+      playerFacingDeg: () => (pAnim ? pAnim.facingDeg : null),
+      playerFacing: () => (pAnim ? pAnim.facing : null),
+      mode: () => game.mode,
+      floorNumber: () => game.floorNumber,
+      exploredCount: () => game.explored.length,
+      revealedCount: () => game.revealed.size,
+      doorsOpen: () => game.doorsOpen,
+      playerGrid: () => (
+        { ...game.playerGrid }
+      ),
+      playerHp: () => vs.player.hp,
+      rooms: () =>
+        game.floor.rooms.map((r) => ({
+          id: r.id,
+          type: r.type,
+          center: { ...r.center },
+          rect: { x: r.x, y: r.y, w: r.w, h: r.h },
+          cleared: r.cleared === true,
+          commander: r.commander === true,
+        })),
+      grid: () => (
+        { w: game.floor.gridW, h: game.floor.gridH }
+      ),
+      blocked: () =>
+        game.floor.board.flatMap((row, y) =>
+          row.map((tile, x) => (tile === 'wall' ? `${x},${y}` : null)).filter((k) => k !== null),
+        ),
+      walkable: () => [
+        ...(game.mode === 'combat'
+          ? computePaths(viewState()).keys()
+          : computeExplorePaths().keys()),
+      ],
+      activeFight: () =>
+        game.activeFight === null
+          ? null
+          : {
+              turn: game.activeFight.turn,
+              enemies: game.activeFight.enemies.length,
+            },
+      turn: () => vs.turn,
+      turnCount: () => vs.turnCount,
+      energy: () => vs.energy,
+      hp: () => vs.player.hp,
+      armor: () => vs.player.armor,
+      facing: () => vs.player.facing,
+      playerPos: () => (
+        { ...vs.player.pos }
+      ),
+      hand: () => [...vs.hand],
+      deck: () => [...vs.deck],
+      discard: () => [...vs.discard],
+      runDeck: () => [...game.run.deck],
+      parts: () => game.run.parts,
+      fightsWon: () => game.run.fightsWon,
+      floorsCleared: () => game.run.floorsCleared,
+      cardsInDeck: () => game.run.deck.length,
+      relics: () => [...game.run.relics],
+      upgrades: () => (
+        { ...game.run.upgrades }
+      ),
+      handViews: () =>
+        handCards().map((card) => ({
+          ...upgradedCardView(card, game.run),
+          combo: comboKinds(vs).includes(card.kind),
+        })),
+      stateRelics: () => [...vs.relics],
+      sanctified: () => [...vs.sanctified],
+      stasisTurns: () => vs.stasisTurns,
+      timedHazards: () => vs.timedHazards.map((h) => ({ ...h })),
+      floorModifier: () => game.run.floorModifier,
+      moveBonus: () => vs.moveBonus,
+      stance: () => vs.stance,
+      overwatchArmed: () => vs.overwatchArmed,
+      pendingCharges: () => vs.pendingCharges.map((c) => ({ ...c })),
+      kindsCastThisTurn: () => [...vs.kindsCastThisTurn],
+      gravWell: () =>
+        vs.gravWell
+          ? { center: { ...vs.gravWell.center }, turnsLeft: vs.gravWell.turnsLeft }
+          : null,
+      playerStatuses: () => [...vs.player.statuses],
+      enemyStatuses: () => Object.fromEntries(vs.enemies.map((e) => [e.id, [...e.statuses]])),
+      pendingTelegraph: () =>
+        vs.pendingTelegraph
+          ? {
+              tiles: [...vs.pendingTelegraph.tiles],
+              pattern: vs.pendingTelegraph.pattern,
+              escapable: vs.pendingTelegraph.escapable,
+            }
+          : null,
+      echoTelegraph: () => echoTelegraphTiles(vs),
+      bossAwake: () => vs.enemies.some((e) => e.typeId === 'sentinel' && e.awakened === true),
+      hazardTiles: () =>
+        vs.board.flatMap((row, y) =>
+          row.map((tile, x) => (tile === 'hazard' ? `${x},${y}` : null)).filter((k) => k !== null),
+        ),
+      run: () => (
+        {
+          kills: game.run.kills,
+          turns: game.run.turns,
+          chambersCleared: game.run.chambersCleared,
+          floorsCleared: game.run.floorsCleared,
+        }
+      ),
+      codex: () => (
+        {
+          open: !codexPanel.classList.contains('hidden'),
+          selected: codexSelected,
+          sentinelPhase2: codexData.sentinelPhase2,
+          entries: CODEX_ENTRIES.map((entry) => ({
+            id: entry.id,
+            title: ENEMY_TYPES[entry.id].name,
+            unlocked: codexUnlocks[entry.id] === true,
+          })),
+        }
+      ),
+      threatCount: () => computeThreatCounts(vs).size,
+      threatCounts: () => Object.fromEntries(computeThreatCounts(vs)),
+      overlayThreat: () => Object.fromEntries(threat),
+      overlayThreatShown: () => threatShown(),
+      grates: () => doorGrates.map((g) => ({ ...g })),
+      camera: () => (
+        { ...camera }
+      ),
+      scannedTurns: () => vs.scannedTurns,
+      enemies: () =>
+        vs.enemies.map((e) => ({
+          id: e.id,
+          typeId: e.typeId,
+          hp: e.hp,
+          pos: e.pos,
+          facing: e.facing,
+          elite: e.elite === true,
+          reanimated: e.reanimated === true,
+          commander: e.commander === true,
+        })),
+      turrets: () => vs.turrets.map((t) => ({ id: t.id, pos: t.pos })),
+      rewardHidden: () => rewardPanel.classList.contains('hidden'),
+      sanctumHidden: () => sanctumPanel.classList.contains('hidden'),
+      sanctumHealed: () => game.sanctumHealed,
+      consoleIntel: () => game.consoleIntel,
+      scanArmed: () => game.scanArmed,
+      rngState: () => game.rngState,
+      tauIncursionSeen: () => game.tauIncursionSeen,
+      sanctumClaimed: () => game.sanctumClaimed,
+      shrineHidden: () => shrinePanel.classList.contains('hidden'),
+      blockingOverlay: () => blockingOverlayId(),
+      reclaim: () => (
+        { selectedId: reclaimCard, kind: reclaimKind }
+      ),
+      usedShrines: () => [...game.usedShrines],
+      usedConclaves: () => [...game.usedConclaves],
+      roomTints: () => floorTints.map((tint) => ({ ...tint })),
+      overlayText: () =>
+      (overlay.classList.contains('hidden') ? null : overlayText.textContent),
+      tutorialLesson: () => tutorialController?.currentLesson()?.id ?? null,
+      summaryText: () =>
+      (overlay.classList.contains('hidden') ? null : overlaySummary.textContent),
+      staged: () => pending !== null,
+      pending: () =>
+        pending === null
+          ? null
+          : {
+              kind: pending.kind,
+              path: pending.kind === 'move' ? pending.path : null,
+              cardId: pending.kind === 'cast' ? pending.cardId : null,
+              targetUnitId: pending.kind === 'cast' ? pending.targetUnitId : null,
+              targetTile: pending.kind === 'cast' ? pending.targetTile : null,
+              extraTile: pending.kind === 'cast' && pending.extraTile ? { ...pending.extraTile } : null,
+            },
+      message: () => messages.current(),
+      confirmDisabled: () => confirmButton.disabled,
+      cancelDisabled: () => cancelButton.disabled,
+      endTurnDisabled: () => endTurnButton.disabled,
+      presenterBusy: () => presenter.busy,
+      selectedSlot: () => selectedSlot,
+      stagedForecastText: () => {
+        const selectedId = selectedSlot !== null ? vs.hand[selectedSlot] : undefined;
+        return stagedForecast(vs, selectedId)?.text ?? null;
+      },
+      audio: () => (
+        {
+          armed: audio.armed(),
+          masterGain: audio.masterGainValue,
+          sources: audio.sourceCount(),
+          intensity: audio.ambienceIntensity,
+          volume: options.masterVolume,
+          musicPlaying: audio.musicPlaying(),
+        }
+      ),
+    };
+    const payload: Record<string, unknown> = {};
+    for (const [name, compute] of Object.entries(fields)) {
+      payload[name] = readField(name, limitations, compute);
+    }
+    payload.limitations = [...limitations];
+    return payload;
+  },
+};
+
+if (import.meta.env.DEV) {
+  const { installDevStateTools, exportStorageState } = await import('./dev-state-tools');
+  installDevStateTools(omvTestHook, gameStorageKeys);
+  omvTestHook.exportState = () => {
+    if (game.mode !== 'combat') return exportStorageState(gameStorageKeys);
+    return JSON.stringify({
+      exportRefused: 'MID-FIGHT STATE IS NOT SERIALIZABLE',
+      mode: game.mode,
+      turnCount: viewState().turnCount,
+    });
+  };
+  window.__omvTest = omvTestHook;
+}
+requestAnimationFrame(frame);
