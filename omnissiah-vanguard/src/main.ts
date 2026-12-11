@@ -101,7 +101,7 @@ import {
 } from './dungeon';
 import { drawEnemyPortrait, enemyHitRect, loadEnemyArt, loadRig, loadTurretArt } from './rig';
 import { loadPriest3DFrames } from './priest3d';
-import { PRIEST_FOOT_OFFSET, statusPipViews, tileFoot, WALL_HEIGHT, type FloaterView, type GlowView, type TileTint, type UnitView, GlowView } from './render';
+import { PRIEST_FOOT_OFFSET, statusPipViews, tileFoot, WALL_HEIGHT, type FloaterView, type GlowView, type TileTint, type UnitView } from './render';
 import { setForcedReducedMotion } from './rig';
 import {
   clearSave,
@@ -218,7 +218,6 @@ import {
   type UpgradeKind,
 } from './upgrades';
 import { makeDemoUnits, type Facing } from './units';
-import { TurnBannerLabel } from './ui';
 import {
   comboCost,
   flashEnergy,
@@ -762,7 +761,7 @@ function applyOptions(): void {
   document.body.classList.toggle('no-motion', options.reducedMotion);
 }
 
-function refreshOptionsControl(): void {
+function refreshOptionsControls(): void {
   volumeSlider.value = String(options.masterVolume);
   volumeValue.textContent = String(options.masterVolume);
   reducedMotionBox.checked = options.reducedMotion;
@@ -775,7 +774,7 @@ function setOptions(next: Options): void {
   applyOptions();
   audio.setMasterVolume(options.masterVolume / 100);
   audio.play('uiTick');
-  refreshOptionsControl();
+  refreshOptionsControls();
 }
 
 function snapshotSave(): SaveData {
@@ -879,7 +878,7 @@ function congregationArena(): boolean {
 }
 
 function setTauTurnBanner(label: CombatBannerLabel | null): void {
-  if (label !=="T'AU CYCLE") {
+  if (label !== "T'AU CYCLE") {
     setTurnBanner(label);
     return;
   }
@@ -1074,8 +1073,8 @@ function newRun(): void {
 
 function showCharter(title: string, body: string): void {
   if (charterAcknowledged) return;
-  if (pendingRresume !== null) return;
-  if (!startOverlay.classList.contains('hidden))')) return;
+  if (pendingResume !== null) return;
+  if (!startOverlay.classList.contains('hidden')) return;
   if (game.mode === 'combat' || game.activeFight !== null) return;
   charterTitle.textContent = title;
   charterBody.textContent = body;
@@ -1509,7 +1508,7 @@ function armedSelfCastReady(): boolean {
   return cardId !== undefined && isSelfCast(cardDef(cardId));
 }
 
-function currentGate(): PendingGate{
+function currentGate(): PendingGate {
   const gate = pendingGate(game.mode, pending);
   if (gate.confirmDisabled && armedSelfCastReady()) return { ...gate, confirmDisabled: false };
   return gate;
@@ -2260,6 +2259,7 @@ function completeDescend(): void {
 function beginDescend(): void {
   beginDescendTransition(finishDescend);
 }
+
 function rollFloorModifier(): void {
   game.run = {
     ...game.run,
@@ -2989,7 +2989,7 @@ function revealFightRoom(room: Room, instant = false): void {
   }
 }
 
-function fightVisiblity(vs: CombatState): Set<string> {
+function fightVisibility(vs: CombatState): Set<string> {
   const visible = computeVisibility(game.floor, vs.player.pos);
   if (!game.activeFight) return visible;
   const room = roomAt(game.floor, game.activeFight.player.pos);
@@ -3724,7 +3724,7 @@ const handHandlers: HandHandlers = {
 
 endTurnButton.addEventListener('click', () => requestEndTurn());
 
-threatButton.addEventLisatener('click', () => {
+threatButton.addEventListener('click', () => {
   showThreat = !threatShown();
   refreshThreatButton();
 });
@@ -4043,7 +4043,7 @@ beginTrainingButton.addEventListener('click', (e) => {
 
 directDeploymentButton.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
-  newGameOverlay.classList.add('hidden')
+  newGameOverlay.classList.add('hidden');
   runAdopted = true;
   if (game.mode !== 'explore') newRun();
   else {
@@ -4082,7 +4082,7 @@ charterAccept.addEventListener('click', (e) => {
     return;
   }
   acknowledgeCharter();
-})
+});
 
 crusadeDecline.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
@@ -4913,7 +4913,7 @@ function castTargets(vs: CombatState, selectedId: string | undefined): CastTarge
 }
 
 const LEGAL_PULSE_SECONDS = 0.5;
-letLegalPulse: GlowView[] = [];
+let legalPulse: GlowView[] = [];
 
 function armedLegalKeys(vs: CombatState, selectedId: string | undefined): string[] {
   if (selectedId === undefined || game.mode !== 'combat' || vs.turn !== 'player') return [];
@@ -5006,7 +5006,7 @@ function reachableTiles(): Set<string> {
     reachableSet = new Set(source.keys());
     reachableSource = source;
   }
-  return reachableSet
+  return reachableSet;
 }
 
 function sanctifiedTiles(vs: CombatState): Set<string> {
