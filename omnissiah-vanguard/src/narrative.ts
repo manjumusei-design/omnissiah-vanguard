@@ -4,32 +4,33 @@ export const CHARTER_TITLE = 'EXPEDITION CHARTER 88-ALPHA';
 export const CHARTER_BODY =
   'By divination of the synthetic magi, the will of the Omnissiah is decreed: descend. '
   + 'Reclaim the lost data-cranz from the tomb that feeds on light. '
-  + 'The xenos salvage fleets profane what is sanctioned. You go alone, priest. '
+  + 'The xenos salvage fleets profane what is sanctioned. You will go alone, priest. '
   + 'The Machine God does not repeat its summons.';
 
-export const FLOOR_ONE_GREETING = 'The tomb wakes. It was expecting you.';
+export const FLOOR_ONE_GREETING = 'The tomb wakes. It is expecting you.';
 
 export const FOUNDRY_ARRIVAL =
   "The tomb swallows the foundry's light. The Omnissiah's due waits below.";
 
 export const VAULT_ARRIVAL =
-  'The tomb goes quiet here. The sleeping faces listen for your tread.';
+  'The tomb goes quiet here. The sleeping faces listen for the sound of your footsteps.';
 
 export const CONCLAVE_FRAMING =
-  'The xenos pick at the sanctioned wreck. Their claim is theft; the theft is witnessed.';
+  'The xenos pick at the sanctioned wreck. Their claim is theft; theft from our birthright.';
 
 export const VICTORY_CODA =
   'The Brazen Congregation lies still, its chorus ended at last. '
   + 'From the core\'s reliquary you lift the data-cranz and speak the '
-  + 'consecration over it, the old cant that predates the schism: recovered, '
+  + 'consecration over it, the old cant that predates the schism is finally recovered, '
   + 'catalogued, sanctioned. And beneath the vault, in galleries no light was '
-  + 'ever owed, the older tombs turn their sleeping faces toward the sound of '
-  + 'your hammering. The Machine God does not repeat its summons. It has '
-  + 'never needed to.';
+  + 'ever owed, the older tombs turn their sleeping faces with a low growl toward the sound of '
+  + 'your hammering. The Machine God does not repeat its summons.';
 
 export const CONGREGATION_GREETING = 'THE BRAZEN CONGREGATION RISES - DOORS SEALED';
 
 export const CRANZ_SINGS = 'THE DATA-CRANZ SINGS - THE SANCTIFIED GROUND INVERTS AGAINST YOU';
+
+export const CRANZ_LOG_LINE = 'The data-cranz sings.';
 
 export const GENETOR_NAME = 'GENETOR LOKH-77';
 
@@ -47,20 +48,18 @@ export const GENETOR_GREETING_ACT3 =
   'You ask what became of the last expedition, and Lokh-77 answers: his '
   + 'analysis-cult tore their manifest, for the Congregation\'s chorus was '
   + 'a gene-record worth more than their names. The faces that sleep down '
-  + 'there wear the records of Lokh-77\'s own brethren, and he still '
-  + 'counts their tithe as fair.';
+  + 'there wear the records of Lokh-77\'s own brethren.';
 
 export const COMMANDER_TAUNT_F2 =
   'Drop-link, the Commander: "Your augurs call the Greater Good a '
-  + 'counterfeit liturgy, priest - souls spent as components for a reward '
-  + 'deferred past death. Read your own rites back: the Machine God also '
-  + 'takes flesh for the engine and never returns it."';
+  + 'counterfeit liturgy, priest: souls spent as components for a reward '
+  + 'deferred past death. Read your own rites: the Machine God also '
+  + 'takes flesh for the engine and never returns it while you never ask why."';
 
 export const COMMANDER_WITHDRAWAL =
   'Over the drop-link the Greater Good calculates retreat: the deep '
   + 'vaults are ceded to the tomb, the escalation reclassified as '
-  + 'expenditure without return. The withdrawal is not defeat; it is '
-  + 'arithmetic, and the arithmetic is against you.';
+  + 'expenditure without return.';
 
 export const DEATH_LINE_ACT1 = 'THE TOMB CLAIMS ANOTHER SERVANT';
 
@@ -77,8 +76,7 @@ export const CHARTER_ACT2 =
 export const CHARTER_ACT3 =
   'The third charter is read in the quiet: the sleeping faces lie ahead, '
   + 'and the manifest ends here. What the last expedition left, the '
-  + 'Congregation wears. Descend alone, priest, and let the records read '
-  + 'you.';
+  + 'Congregation wears. Descend alone, priest, and prove your worth';
 
 export interface DeploymentNarrative {
   charter: boolean;
