@@ -166,7 +166,7 @@ import { castHint, castStageTargeting, castTargeting, isNoTargetCast, legalTarge
 import { MessageStack, sentenceCase } from './messages';
 import { tileKey } from './threat';
 import { RELICS, hasRelicHook } from './relics';
-import { drawFloorModifier, modifierById, stormRearms } from './modifiers';
+import { drawFloorModifier, modifierById, stormRearms, FLOOR_MODIFIERS } from './modifiers';
 import { ACTS, actOf, biomeFor, modifierNoneOdds, resolveDescent } from './floorFlow';
 import { genetorGreeting } from './genetor';
 import {
@@ -485,6 +485,10 @@ const colorblindBox = requireElement<HTMLInputElement>('options-colorblind');
 const codexToggle = requireElement<HTMLButtonElement>('codex-toggle');
 const codexPanel = requireElement<HTMLElement>('codex');
 const codexClose = requireElement<HTMLButtonElement>('codex-close');
+const modifierPanel = requireElement<HTMLElement>('modifier-panel');
+const modifierBody = requireElement<HTMLElement>('modifier-body');
+const modifierInfo = requireElement<HTMLButtonElement>('modifier-info');
+const modifierCLose = requireElement<HTMLButtonElement>('modifier-close');
 const codexIndex = requireElement<HTMLElement>('codex-index');
 const codexDetail = requireElement<HTMLElement>('codex-detail');
 const newGameOverlay = requireElement<HTMLElement>('new-game');
@@ -711,6 +715,7 @@ function hideMenuOverlays(): void {
   startOverlay.classList.add('hidden');
   newGameOverlay.classList.add('hidden');
   charterOverlay.classList.add('hidden');
+  modifierPanel.classList.add('hidden');
   refreshCharterChrome();
 }
 
@@ -3836,7 +3841,12 @@ window.addEventListener('keydown', (e) => {
   presenter.skipPan();
   const codexOpen = !codexPanel.classList.contains('hidden');
   const historyOpen = !historyPanel.classList.contains('hidden');
+  const modifierOpen = !modifierPanel.classList.contains('hidden');
   if (e.key === 'Escape') {
+    if (modifiersOpen) {
+      closeModifierPanel();
+      return;
+    }
     if (historyOpen) {
       closeHistory();
       return;
@@ -4205,6 +4215,39 @@ function selectCodexEntry(id: string): void {
   renderCodex();
 }
 
+function appendModifierSection(title: string, lines: readonly string[]): void {
+  const heading = document.createElement('p');
+  heading.className = 'modifier-section-title';
+  heading.textContent = title;
+  modifierBody.appendChild(heading);
+  for (const line of lines) {
+    const entry = document.createElement('p');
+    entry.className = 'modifier-section-line';
+    entry.textContent = line;
+    modifierBody.appendChild(entry);
+  }
+}
+
+function openModifierPanel(): void {
+  if (blockingOverlayId() != null || presenter.busy) return;
+  modifierBody.textContent = '';
+  const modifier = game.run.floorModifier === null ? null : FLOOR_MODIFIERS[game.run.floorModifier];
+  appendModifierSection(`FLOOR ${game.floorNumber} - ${modifier?.name ?? 'NO MODIFIER'}`, [
+    modifier?.codexLine ?? 'This floor carries no modifier.',
+  ]);
+  const crusade = game.run.crusade === null ? null : CRUSADES[game.run.crusade];
+  appendModifierSection(
+    crusade === null ? 'NO CRUSADE SWORN' : `SWORN CRUSADE - ${crusade.name}`,
+    crusade === null ? ['No crusade is sworn on this run.'] : [...crusade.drawback, ...crusade.payoff],
+  );
+  hideTip();
+  modifierPanel.classList.remove('hidden');
+}
+
+function closeModifierPanel(): void {
+  modifierPanel.classList.add('hidden');
+}
+
 function openCodex(): void {
   if (codexSelected === null) {
     const unlockedMap = codexUnlockedNow();
@@ -4281,6 +4324,19 @@ hudCollapse.addEventListener('click', () => {
 });
 
 codexClose.addEventListener('click', closeCodex);
+
+modifierInfo.addEventListener('click', () => {
+  if (modifierPanel.classList.contains('hidden')) openModifierPanel();
+  else closeModifierPanel();
+});
+modifierCLose.addEventListener('click', closeModifierPanel);
+
+document.addEventListener('pointerdown', (ev) => {
+  if (modifierPanel.classList.contains('hidden')) return;
+  const target = ev.target as Node | null;
+  if (target && (modifierPanel.contains(target) || modifierInfo.contains(target))) return;
+  closeModifierPanel();
+});
 
 const HISTORY_MONTHS = [
   'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
@@ -5284,6 +5340,7 @@ function blockingOverlayId(): string | null {
   if (tutorialController !== null) return 'tutorial-overlay';
   if (!overlay.classList.contains('hidden')) return 'overlay';
   if (!historyPanel.classList.contains('hidden')) return 'history';
+  if (!modifierPanel.classList.contains('hidden')) return 'modifier-panel';
   if (!codexPanel.classList.contains('hidden')) return 'codex';
   if (!optionsPanel.classList.contains('hidden')) return 'options';
   if (!deckViewerPanel.classList.contains('hidden')) return 'deck-viewer';
