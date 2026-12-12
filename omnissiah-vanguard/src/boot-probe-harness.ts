@@ -229,3 +229,41 @@ const documentEl: any = {
   querySelectorAll: () => [],
 };
 
+const rafQueue: FrameRequestCallback[] = [];
+const windowHandlers = new Map<string, ((e?: any) => void)[]>();
+const windowEl: any = {
+  __omvBooted: undefined,
+  devicePixelRatio: 2,
+  innerWidth: 1280,
+  innerHeight: 720,
+  addEventListener(name: string, handler: (e?: any) => void) {
+    (windowHandlers.get(name) ?? windowHandlers.set(name, []).get(name)!).push(handler);
+  },
+  removeEventListener() {},
+  setTimeout,
+  clearTimeout,
+  requestAnimationFrame: (cb: FrameRequestCallback) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  },
+};
+
+(globalThis as any).document = documentEl;
+(globalThis as any).window = windowEl;
+(globalThis as any).Element = FakeElement;
+(globalThis as any).localStorage = makeStorage();
+(globalThis as any).ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+(globalThis as any).requestAnimationFrame = windowEl.requestAnimationFrame;
+(globalThis as any).AudioContext = universal();
+(globalThis as any).fetch = async () => ({ ok: false });
+
+let hook: any = null;
+
+export function element(id: string): any {
+  return documentEl.getElementById(id);
+}
+
