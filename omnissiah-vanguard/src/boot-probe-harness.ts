@@ -287,4 +287,28 @@ export function dispatchWindow(name: string, event?: Record<string, unknown>): v
     for (const handler of windowHandlers.get(name) ?? []) handler({...event});
     return;
   }
+  const keydown: any = {
+    ...event,
+    target: null,
+    defaultPrevented: false,
+    preventDefault() {
+      keydown.defaultPrevented = true;
+    },
+  };
+  for (const handler of windowHandlers.get('keydown') ?? []) handler(keydown);
+  const active = documentEl.activeElement as any;
+  if (!keydown.defaultPrevented && keydown.key === 'Enter'
+    && active?.tagName === 'BUTTON' && active.disabled !== true) {
+    active.dispatch('click');
+  }
 }
+
+export function read(): any {
+  return hook.read();
+}
+
+export function hitTest(x: number, y: number): any {
+  return documentEl.elementFromPoint(x,y);
+}
+
+export const objectiveHitBand = { top: OBJECTIVE_BAND_TOP, bottom: OBJECTIVE_BAND_BOTTOM };
