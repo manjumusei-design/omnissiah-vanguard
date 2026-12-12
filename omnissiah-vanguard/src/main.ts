@@ -223,7 +223,6 @@ import {
   comboCost,
   flashEnergy,
   pushRejectedTile,
-  objectiveText,
   renderCodexIndex,
   renderGlossaryIndex,
   renderPurgeList,
@@ -233,7 +232,6 @@ import {
   renderUpgradePicker,
   renderUpgradeRows,
   setBossPlate,
-  setChargeReadout,
   setCodexDetail,
   setGlossaryDetail,
   setTerrainDetail,
@@ -243,20 +241,16 @@ import {
   setHand,
   setHandDeckLabel,
   setHandNote,
-  setTerrainChip,
   setIntegrity,
   setOverlaySummary,
   setOverlayCoda,
   clearOverlayScore,
   setOverlayScore,
   setOverwatchChip,
-  setPileReadout,
-  setCrusadePlate,
   setPriestStatus,
   setRelics,
   setRewardCards,
   setMessage,
-  setObjective,
   setStanceChip,
   setTurnBanner,
   hideTip,
@@ -364,12 +358,9 @@ const COMMANDER_NAME = ENEMY_TYPES['xv8-crisis-suit'].name.toUpperCase();
 const COMMANDER_GREETING = `THE ${COMMANDER_NAME} ANSWERS YOUR TRESPASS - DOORS SEALED`;
 const COMMANDER_SUPREME_GREETING = `THE ${BOSS_VARIANT_NAMES.supreme} ANSWERS YOUR TRESPASS - ITS VOLLEYS CYCLE AND TWO ESCORTS ANSWER ITS WOUNDS - DOORS SEALED`;
 const COMMANDER_ARRIVAL = "A T'AU DROP SHIP BURNS THROUGH THE TOMBS";
-const COMMANDER_OBJECTIVE = `SLAY THE ${COMMANDER_NAME}`;
 const COMMANDER_REWARD_TITLE = `SPOILS OF THE ${COMMANDER_NAME}`;
 const SENTINEL_REWARD_TITLE = 'SPOILS OF THE TOMB SENTINEL';
-const CONGREGATION_OBJECTIVE = 'SLAY THE CONGREGATION CORE';
 const SPAWN = { x: 6, y: 4 };
-const TUTORIAL_OBJECTIVE = 'TRAINING FLOOR - LEARN THE RITES';
 
 type Mode = 'explore' | 'combat' | 'reward' | 'sanctum' | 'won' | 'lost';
 
@@ -720,7 +711,6 @@ function hideMenuOverlays(): void {
   startOverlay.classList.add('hidden');
   newGameOverlay.classList.add('hidden');
   charterOverlay.classList.add('hidden');
-  crusadeReview = null;
   refreshCharterChrome();
 }
 
@@ -756,7 +746,6 @@ let charterAcknowledged = false;
 let consoleHintGiven = false;
 let crusadeOfferPending = false;
 let crusadeOffer: CrusadeId | null = null;
-let crusadeReview: CrusadeId | null = null;
 
 function applyOptions(): void {
   setForcedReducedMotion(options.reducedMotion);
@@ -867,18 +856,6 @@ let playerActionPlaying = false;
 const turnStartDraws = new TurnStartDraws();
 const queuedEndTurn = new QueuedEndTurn();
 
-function bossActive(): boolean {
-  return game.floor.rooms.some((r) => r.boss === true);
-}
-
-function commanderArena(): boolean {
-  return game.floor.rooms.some((r) => r.commander === true && r.cleared !== true);
-}
-
-function congregationArena(): boolean {
-  return game.floor.rooms.some((r) => r.congregation === true && r.cleared !== true);
-}
-
 function setTauTurnBanner(label: CombatBannerLabel | null): void {
   if (label !== "T'AU CYCLE") {
     setTurnBanner(label);
@@ -913,21 +890,8 @@ function refreshCombatChrome(): void {
   const boss = vs.enemies.some((e) => e.typeId === 'sentinel' && e.hp > 0);
   const commander = vs.enemies.some((e) => e.commander === true && e.hp > 0);
   setTauTurnBanner(combatBannerLabel(game.mode === 'combat', vs.turn, boss, commander, enemyPhasePlaying));
-  setObjective(
-    tutorialController !== null
-      ? TUTORIAL_OBJECTIVE
-      : congregationArena()
-        ? CONGREGATION_OBJECTIVE
-        : commanderArena()
-          ? COMMANDER_OBJECTIVE
-          : objectiveText(unclearedCombatChambers(), bossActive()),
-  );
   setStanceChip(vs.stance);
   setOverwatchChip(vs.overwatchArmed);
-  setChargeReadout(vs.pendingCharges.length);
-  setPileReadout(game.mode === 'combat'
-    ? { draw: vs.deck.length, discard: vs.discard.length }
-    : null);
   setBossPlate(bossPlateView());
 }
 
@@ -1117,32 +1081,6 @@ function offerFirstCrusade(): void {
   crusadeOffer = drawCrusade(Math.random);
   crusadeOfferPending = false;
   showCrusadeOffer();
-}
-
-function openCrusadeReview(): void {
-  if (crusadeReview !== null) return;
-  if (game.run.crusade === null) return;
-  if (crusadeOffer !== null || crusadeOfferPending) return;
-  if (!charterOverlay.classList.contains('hidden')) return;
-  if (!startOverlay.classList.contains('hidden')) return;
-  crusadeReview = game.run.crusade;
-  const crusade = CRUSADES[crusadeReview];
-  charterTitle.textContent = `SWORN CRUSADE - ${crusade.name}`;
-  charterBody.style.whiteSpace = 'pre-line';
-  charterBody.textContent = [...crusade.drawback, ...crusade.payoff].join('\n');
-  charterAccept.textContent = 'CLOSE';
-  charterOverlay.classList.remove('hidden');
-  refreshCharterChrome();
-}
-
-function closeCrusadeReview(): void {
-  if (crusadeReview === null) return;
-  crusadeReview = null;
-  charterAccept.textContent = CHARTER_ACCEPT_LABEL;
-  charterBody.style.whiteSpace = '';
-  charterBody.textContent = '';
-  charterOverlay.classList.add('hidden');
-  refreshCharterChrome();
 }
 
 function acceptCrusadeOffer(): void {
@@ -1481,8 +1419,6 @@ function refreshHud(): void {
   setPriestStatus(statusPipViews(vs.player.statuses));
   setRelics(game.run.relics);
   setFloorChip(game.floorNumber, game.run.floorModifier);
-  setTerrainChip(game.floor.terrain);
-  setCrusadePlate(game.run.crusade);
   refreshPartsHud();
   setHandDeckLabel(game.run.deck.length, DECK_CAP);
   const combat = game.mode === 'combat';
@@ -3946,10 +3882,6 @@ function escapeBlockingOverlay(): boolean {
     }
     if (menuGateClickRaced(null)) return true;
     armMenuGate();
-    if (crusadeReview !== null) {
-      closeCrusadeReview();
-      return true;
-    }
     if (crusadeOffer !== null) {
       declineCrusadeOffer();
       return true;
@@ -4081,10 +4013,6 @@ function acknowledgeCharter(): void {
 charterAccept.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
   armMenuGate();
-  if (crusadeReview !== null) {
-    closeCrusadeReview();
-    return;
-  }
   if (crusadeOffer !== null) {
     acceptCrusadeOffer();
     return;
@@ -4416,34 +4344,18 @@ const stanceChip = document.createElement('span');
 stanceChip.id = 'stance-chip';
 const overwatchChip = document.createElement('span');
 overwatchChip.id = 'overwatch-chip';
-const chargeChip = document.createElement('span');
-chargeChip.id = 'charge-chip';
-const pileChip = document.createElement('span');
-pileChip.id = 'pile-chip';
-const crusadePlate = document.createElement('span');
-crusadePlate.id = 'crusade-plate';
-const terrainChip = document.createElement('span');
-terrainChip.id = 'terrain-chip';
 const bossPlate = document.createElement('span');
 bossPlate.id = 'boss-plate';
 const priestStatus = document.createElement('span');
 priestStatus.id = 'priest-status';
 {
   requireElement('rail-west').insertBefore(partsHud, document.getElementById('codex-toggle'));
-  requireElement('objective').after(chargeChip, pileChip);
-  pileChip.before(crusadePlate);
-  pileChip.after(bossPlate);
-  requireElement('floor-chip').after(terrainChip);
+  requireElement('top-unit').appendChild(bossPlate);
   requireElement('integrity').after(priestStatus);
   requireElement('energy').after(stanceChip, overwatchChip);
 }
 requireElement('integrity').title = "INTEGRITY - THE PRIEST'S HULL. AT ZERO THE RUN ENDS.";
 partsHud.title = 'PARTS - TOMB SALVAGE. SPENT AT THE SHRINE AND THE CONCLAVE.';
-crusadePlate.title = 'REVIEW THE SWORN CRUSADE.';
-crusadePlate.addEventListener('click', openCrusadeReview);
-terrainChip.addEventListener('click', () => {
-  if (game.floor.terrain !== null) openCodexAt(game.floor.terrain);
-});
 
 const RUN_LOG_CAP = 14;
 
@@ -5364,7 +5276,6 @@ declare global {
 
 function blockingOverlayId(): string | null {
   if (!charterOverlay.classList.contains('hidden')) {
-    if (crusadeReview !== null) return 'crusade-review';
     return 'charter';
   }
   if (!startOverlay.classList.contains('hidden')) return 'start-overlay';
