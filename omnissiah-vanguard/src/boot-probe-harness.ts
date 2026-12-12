@@ -1,4 +1,4 @@
-//Ai helped me with this
+//Ai helped me with this, its a harness
 import indexHtml from '../index.html?raw';
 import styleSource from './style.css?raw';
 import { fighterName } from './combat';
@@ -267,3 +267,24 @@ export function element(id: string): any {
   return documentEl.getElementById(id);
 }
 
+export async function boot(): Promise<any> {
+  if (hook) return hook;
+  await import('./main');
+  hook = windowEl.__omvTest;
+  return hook;
+}
+
+export function pump(): void {
+  hook.drain();
+}
+
+export function pumpFrames(now: number): void {
+  for (const frame of rafQueue.splice(0, rafQueue.length)) frame(now);
+}
+
+export function dispatchWindow(name: string, event?: Record<string, unknown>): void {
+  if (name !== 'keydown') {
+    for (const handler of windowHandlers.get(name) ?? []) handler({...event});
+    return;
+  }
+}
