@@ -3025,6 +3025,38 @@ body.no-motion .tutorial-popup-continue {
 
 
 
+#floor-row {
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+#rail-east #modifier-info {
+  pointer-events: auto;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: url('/art/processed/icon-modifier-info.png') no-repeat center / contain;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+#rail-east #modifier-info:hover {
+  filter: brightness(1.3);
+}
+
+#modifier-panel {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 15;
+}
+
+
 #integrity {
   order: -1;
 }
