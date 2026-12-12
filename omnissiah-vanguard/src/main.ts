@@ -53,6 +53,7 @@ import {
   ventArmed,
   type CombatState,
   type CombatEvent,
+  type Fighter,
 } from './combat';
 import {
   CODEX_ENTRIES,
@@ -296,6 +297,7 @@ import {
   COMMANDER_WITHDRAWAL,
   CONCLAVE_FRAMING,
   CONGREGATION_GREETING,
+  CRANZ_LOG_LINE,
   CRANZ_SINGS,
   DEATH_LINE_ACT1,
   DEATH_LINE_ACT2,
@@ -1151,7 +1153,7 @@ function acceptCrusadeOffer(): void {
   game.run = acceptCrusade(game.run, id);
   game.playerHp = Math.min(game.playerHp, startingIntegrity(id, PLAYER_MAX_HP));
   explore = makeExploreState();
-  appendRunLog(`CRUSADE - ${CRUSADES[id].name}`);
+  appendRunLog(`You swear the ${CRUSADES[id].name} crusade.`);
   refreshHud();
   persistSnapshot();
   say('The crusade is sworn. The Omnissiah counts the cost.');
@@ -1196,11 +1198,16 @@ function resumeIdentityLine(save: SaveData): string {
     + ` - DECK ${save.run.deck.length} - PARTS ${save.run.parts ?? 0} - FIGHTS WON ${save.run.fightsWon}`;
 }
 
+function resumeLogLine(save: SaveData): string {
+  return `Previous run: Floor ${save.floorNumber}, integrity ${save.playerHp}/${maxHpForRelics(save.run.relics)}`
+    + `, deck ${save.run.deck.length}, parts ${save.run.parts ?? 0}, fights won ${save.run.fightsWon}.`;
+}
+
 function resumeRun(saved: SaveData): void {
   if (fightLive()) return;
   restoreSavedRun(saved);
   runAdopted = true;
-  appendRunLog(`THE MACHINE-SPIRIT REMEMBERS - ${resumeIdentityLine(saved)}`);
+  appendRunLog(resumeLogLine(saved));
   if (remountPendingReward()) return;
   if (reclaimClearedArena()) return;
   if (game.mode === 'sanctum') enterSanctum();
@@ -1749,7 +1756,7 @@ function syncKillTally(): void {
     parts: game.run.parts + crusadeParts,
   };
   if (crusadeParts > 0) {
-    appendRunLog(`CRUSADE - +${crusadeParts} PARTS`);
+    appendRunLog(`Your crusade yields ${crusadeParts} parts.`);
     refreshPartsHud();
   }
   talliedKills = vs.kills;
@@ -1792,7 +1799,7 @@ function winFight(): void {
     const bossTithe = crusadeBossParts(game.run.crusade);
     if (bossTithe > 0) {
       game.run = addParts(game.run, bossTithe);
-      appendRunLog(`CRUSADE - +${bossTithe} PARTS`);
+      appendRunLog(`Your crusade yields ${bossTithe} parts.`);
     }
     refreshPartsHud();
     writeExploreSnapshot();
@@ -1883,7 +1890,7 @@ function openCommanderRewards(
         const pick = rolled.find((reward) => reward.id === id)!;
         game.run = pick.kind === 'card' ? addReward(game.run, id) : addRelic(game.run, id);
         if (pick.kind === 'relic') {
-          appendRunLog(`RELIC - ${(RELICS[id]?.name ?? id).toUpperCase()}`);
+          appendRunLog(`You take up the ${RELICS[id]?.name ?? id}.`);
         }
         const platesTaken = pick.kind === 'relic' && id === 'bionic-plates';
         if (platesTaken) applyBionicPlates();
@@ -2225,7 +2232,7 @@ function sanctumDescendEarly(): void {
   }
   if (game.run.parts < EARLY_DESCENT_PARTS) return;
   game.run = payParts(game.run, EARLY_DESCENT_PARTS);
-  appendRunLog(`EARLY DESCENT - ${EARLY_DESCENT_PARTS} PARTS - ONE CHAMBER UNCOUNTED`);
+  appendRunLog(`You descend early for ${EARLY_DESCENT_PARTS} parts, one chamber uncounted.`);
   refreshPartsHud();
   dispatchDescent();
 }
@@ -2299,7 +2306,7 @@ function finishDescend(): void {
   announceFloorModifier();
   if (crossedAct) {
     say(ACT_RECOVERY_MESSAGE);
-    appendRunLog(`ACT RECOVERY - +${ACT_RECOVERY_HEAL} INTEGRITY`);
+    appendRunLog(`You recover ${ACT_RECOVERY_HEAL} integrity between acts.`);
   }
   speakPendingTransitionLine();
 }
@@ -2322,7 +2329,7 @@ function finishArenaDescend(): void {
   panOffset.y = 0;
   game.playerGrid = { ...floorEntry(game.floor) };
   settleFloor();
-  appendRunLog('THE SENTINEL ARENA - ENTRY LOGGED');
+  appendRunLog('You enter the Sentinel arena.');
   say('THE TOMB SENTINEL STIRS - IT WAKES AS YOU APPROACH');
   announceFloorModifier();
 }
@@ -2338,7 +2345,7 @@ function finishTauArenaDescend(): void {
   panOffset.y = 0;
   game.playerGrid = { ...floorEntry(game.floor) };
   settleFloor();
-  appendRunLog('THE COMMANDER ARENA - ENTRY LOGGED');
+  appendRunLog('You enter the Commander arena.');
   say(COMMANDER_ARRIVAL);
   announceFloorModifier();
 }
@@ -2354,7 +2361,7 @@ function finishCongregationDescend(): void {
   panOffset.y = 0;
   game.playerGrid = { ...floorEntry(game.floor) };
   settleFloor();
-  appendRunLog('THE CONGREGATION ARENA - ENTRY LOGGED');
+  appendRunLog('You enter the Congregation arena.');
   say(CONGREGATION_GREETING);
   announceFloorModifier();
 }
@@ -2553,8 +2560,8 @@ function applyFusion(): void {
     return;
   }
   const fused = game.run.fusedCards[game.run.fusedCards.length - 1]!;
-  const partsSpent = cost > 0 ? ` - ${cost} PARTS` : '';
-  appendRunLog(`UNIFIED ${fused.name.toUpperCase()} FROM ${first.name.toUpperCase()} AND ${second.name.toUpperCase()}${partsSpent}`);
+  const partsSpent = cost > 0 ? ` for ${cost} parts` : '';
+  appendRunLog(`You fuse ${first.name} and ${second.name} into ${fused.name}${partsSpent}.`);
   game.usedShrines.push(shrineKey);
   explore = makeExploreState();
   closeShrine();
@@ -2578,7 +2585,7 @@ function applyShrine(kind: UpgradeKind): void {
   }
   game.run = applyUpgrade(game.run, cardId, kind);
   game.usedShrines.push(shrineKey);
-  appendRunLog(`THE SHRINE SLEEPS - ${kind.toUpperCase()} SPENT`);
+  appendRunLog(`The shrine sleeps: its ${kind} rite is spent.`);
   explore = makeExploreState();
   closeShrine();
   audio.play('riteChime');
@@ -3139,36 +3146,37 @@ function castLogLine(
   events: readonly CombatEvent[],
   vs: CombatState,
 ): string {
-  const name = `CAST ${card.name.toUpperCase()}`;
   const hits: number[] = [];
   const struck: number[] = [];
-  const soaked: number[] = [];
+  const targetIds = new Set<string>();
   for (const event of events) {
     if (event.type === 'attack' && event.attackerId === 'player') {
       hits.push(event.damage);
       struck.push(event.nominal ?? event.damage);
-      soaked.push(event.absorbed ?? 0);
+      targetIds.add(event.targetId);
     }
     if (event.type === 'damage' && event.unitId !== 'player') {
       hits.push(event.amount);
       struck.push(event.nominal ?? event.amount);
-      soaked.push(event.absorbed ?? 0);
+      targetIds.add(event.unitId);
     }
   }
   const dealt = hits.reduce((sum, amount) => sum + amount, 0);
-  if (dealt === 0) {
-    if (hits.length === 0) return name;
-    const absorbed = soaked.reduce((sum, amount) => sum + amount, 0);
-    const nominal = struck.reduce((sum, amount) => sum + amount, 0);
-    const ofNominal = nominal > 0 ? ` (OF ${nominal})` : '';
-    return `${name} - 0 DAMAGE${ofNominal}${armorPlate(absorbed)}`;
-  }
-  const breakdown = hits.length > 1 ? ` (${hits.join('+')})` : '';
+  if (hits.length === 0) return `You cast ${card.name}.`;
+  const targets = [...targetIds].flatMap((id) => vs.enemies.filter((e) => e.id === id));
+  const target = targets.length === 1
+    ? ` to the ${logFighterName(targets[0]!)}`
+    : targets.length > 1 ? ` to ${targets.length} foes` : '';
   const nominal = struck.reduce((sum, amount) => sum + amount, 0);
-  const halved = nominal > dealt ? ` (OF ${nominal})` : '';
-  const sources = castHitSources(events, vs, card);
-  const suffix = sources.length > 0 ? ` - ${sources.join(' - ')}` : '';
-  return `${name} - ${dealt} DAMAGE${breakdown}${halved}${suffix}`;
+  if (dealt === 0) {
+    return nominal > 0
+      ? `You cast ${card.name}: armor turns all ${nominal}${target}.`
+      : `You cast ${card.name}: no damage${target}.`;
+  }
+  const breakdown = hits.length > 1 ? ` (${hits.join(' and ')})` : '';
+  const blocked = nominal > dealt ? `, ${nominal - dealt} blocked` : '';
+  const sources = castHitSources(events, vs, card).map((source) => `, ${source}`).join('');
+  return `You cast ${card.name}: ${dealt} damage${target}${breakdown}${blocked}${sources}.`;
 }
 
 function castHitSources(
@@ -3176,14 +3184,14 @@ function castHitSources(
   vs: CombatState,
   card: CardDef,
 ): string[] {
-  const sources = damageBoostSources(vs, card);
+  const sources = damageBoostSources(vs, card).map((source) => source.toLowerCase());
   const strikes = events.filter(
     (event): event is Extract<CombatEvent, { type: 'attack' }> =>
       event.type === 'attack' && event.attackerId === 'player',
   );
-  if (strikes.some((strike) => strike.rear)) sources.push('REAR ARC x1.5');
+  if (strikes.some((strike) => strike.rear)) sources.push('rear arc x1.5');
   const entropic = strikes.find((strike) => (strike.entropic ?? 0) > 0);
-  if (entropic) sources.push(`ENTROPIC +${entropic.entropic}`);
+  if (entropic) sources.push(`entropic +${entropic.entropic}`);
   return sources;
 }
 
@@ -3857,7 +3865,7 @@ function endTurnAction(): void {
     )
   ) {
     say(CRANZ_SINGS);
-    appendRunLog(CRANZ_SINGS);
+    appendRunLog(CRANZ_LOG_LINE);
   }
   enemyPhasePlaying = true;
   playerActionPlaying = false;
@@ -4461,7 +4469,7 @@ function appendRunLog(line: string): void {
 }
 
 function logFloorEntry(): void {
-  appendRunLog(`FLOOR ${game.floorNumber} - ENTRY LOGGED`);
+  appendRunLog(game.floorNumber === 1 ? 'You enter Floor 1.' : `You descend to Floor ${game.floorNumber}.`);
 }
 
 function refreshPartsHud(): void {
@@ -4469,8 +4477,8 @@ function refreshPartsHud(): void {
   if (shopVisit !== null && !rewardPanel.classList.contains('hidden')) renderGenetor();
 }
 
-function armorPlate(absorbed: number | undefined): string {
-  return absorbed === undefined || absorbed <= 0 ? '' : ` - ARMOR ${absorbed}`;
+function armorTurns(absorbed: number | undefined): string {
+  return absorbed === undefined || absorbed <= 0 ? '' : `, armor turns ${absorbed}`;
 }
 
 interface TookEvent {
@@ -4480,23 +4488,42 @@ interface TookEvent {
   memento?: number;
 }
 
-function tookLine(dealt: number, who: string, event: TookEvent): string {
-  const of = event.nominal !== undefined && (event.nominal > dealt || (event.memento ?? 0) > 0)
-    ? ` (OF ${event.nominal})`
-    : '';
-  const sources: string[] = [];
-  if ((event.rust ?? 0) > 0) sources.push(`RUST -${event.rust}`);
-  if ((event.memento ?? 0) > 1) sources.push(`MEMENTO x${event.memento}`);
-  const suffix = sources.length > 0 ? ` - ${sources.join(' - ')}` : '';
-  return `PRIEST TOOK ${dealt}${of} - ${who}${suffix}${armorPlate(event.absorbed)}`;
+function logFighterName(fighter: Fighter): string {
+  const [name = fighterName(fighter), ...affixes] = fighterName(fighter).split(' - ');
+  return affixes.length === 0 ? name : `${name} (${affixes.map((affix) => affix.toLowerCase()).join(', ')})`;
 }
 
-function strikeSourceName(attackerId: string | undefined): string {
-  if (attackerId === 'player') return 'PRIEST';
-  const attacker = attackerId === undefined
-    ? undefined
-    : viewState().enemies.find((e) => e.id === attackerId);
-  return attacker ? fighterName(attacker).toUpperCase() : 'THE TOMB';
+function sentenceCaseSource(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+}
+
+function enemyById(id: string | undefined): Fighter | undefined {
+  return id === undefined ? undefined : viewState().enemies.find((e) => e.id === id);
+}
+
+function damageSourceSubject(sourceId: string | undefined): string {
+  if (sourceId === 'corrupted') return 'Corruption';
+  const source = enemyById(sourceId);
+  if (source) return `The ${logFighterName(source)}`;
+  return 'The tomb';
+}
+
+function veilMirrorLine(nominal: number, attackerId: string | undefined): string {
+  const attacker = enemyById(attackerId);
+  const target = attacker ? `the ${logFighterName(attacker)}` : attackerId === 'player' ? 'you' : 'the tomb';
+  return `The veil turns ${nominal} damage back on ${target}.`;
+}
+
+function tookLine(dealt: number, subject: string, event: TookEvent, verb = 'strikes'): string {
+  const of = event.nominal !== undefined && (event.nominal > dealt || (event.memento ?? 0) > 0)
+    ? ` of ${event.nominal}`
+    : '';
+  const clauses: string[] = [];
+  if ((event.rust ?? 0) > 0) clauses.push(`rust takes ${event.rust}`);
+  if ((event.memento ?? 0) > 1) clauses.push(`memento x${event.memento}`);
+  if ((event.absorbed ?? 0) > 0) clauses.push(`armor turns ${event.absorbed}`);
+  const suffix = clauses.length > 0 ? `, ${clauses.join(', ')}` : '';
+  return `${subject} ${verb} you for ${dealt}${of}${suffix}.`;
 }
 
 function applyPartsDeltas(events: readonly CombatEvent[]): void {
@@ -4504,40 +4531,36 @@ function applyPartsDeltas(events: readonly CombatEvent[]): void {
   for (const event of events) {
     if (event.type === 'parts') {
       delta += event.amount;
-      appendRunLog(`RECLAIMED ${tallyLabel(event.amount, 'PART', 'PARTS')}`);
+      appendRunLog(`You reclaim ${tallyLabel(event.amount, 'part', 'parts')}.`);
       continue;
     }
     if (event.type === 'attack' && event.mirrored === true) {
-      appendRunLog(`VEIL MIRRORS ${event.nominal ?? 0} DAMAGE - ${strikeSourceName(event.attackerId)}`);
+      appendRunLog(veilMirrorLine(event.nominal ?? 0, event.attackerId));
       continue;
     }
     if (event.type === 'damage' && event.mirrored === true) {
-      appendRunLog(`VEIL MIRRORS ${event.nominal ?? 0} DAMAGE - ${strikeSourceName(event.sourceId)}`);
+      appendRunLog(veilMirrorLine(event.nominal ?? 0, event.sourceId));
       continue;
     }
     if (event.type === 'attack' && event.targetId === 'player'
       && (event.damage > 0 || (event.absorbed ?? 0) > 0)) {
-      const attacker = viewState().enemies.find((e) => e.id === event.attackerId);
-      const who = attacker ? fighterName(attacker).toUpperCase() : 'THE TOMB';
+      const attacker = enemyById(event.attackerId);
+      const who = attacker ? `The ${logFighterName(attacker)}` : 'The tomb';
       appendRunLog(tookLine(event.damage, who, event));
     }
     if (event.type === 'attack' && event.targetId !== 'player' && event.strike !== undefined) {
-      const target = viewState().enemies.find((e) => e.id === event.targetId);
+      const target = enemyById(event.targetId);
       if (target) {
-        const name = fighterName(target).toUpperCase();
-        if (event.strike === 'lash') appendRunLog(`LASHED ${event.damage} - ${name}${armorPlate(event.absorbed)}`);
-        else if (event.strike === 'overwatch') appendRunLog(`OVERWATCH STRIKES ${name} FOR ${event.damage}${armorPlate(event.absorbed)}`);
-        else appendRunLog(`TURRET STRIKES ${name} FOR ${event.damage}${armorPlate(event.absorbed)}`);
+        const name = logFighterName(target);
+        const armor = armorTurns(event.absorbed);
+        if (event.strike === 'lash') appendRunLog(`Your dendrite lashes the ${name} for ${event.damage}${armor}.`);
+        else if (event.strike === 'overwatch') appendRunLog(`Your overwatch strikes the ${name} for ${event.damage}${armor}.`);
+        else appendRunLog(`Your turret strikes the ${name} for ${event.damage}${armor}.`);
       }
     }
     if (event.type === 'damage' && event.unitId === 'player' && event.amount > 0) {
-      const attacker = event.sourceId === undefined
-        ? undefined
-        : viewState().enemies.find((e) => e.id === event.sourceId);
-      const who = attacker
-        ? fighterName(attacker).toUpperCase()
-        : event.sourceId === 'corrupted' ? 'CORRUPTED' : 'THE TOMB';
-      appendRunLog(tookLine(event.amount, who, event));
+      const verb = event.sourceId === 'hazard' ? 'burns' : 'strikes';
+      appendRunLog(tookLine(event.amount, damageSourceSubject(event.sourceId), event, verb));
       if (event.sourceId === 'hazard' && !game.hazardPrimerSeen) {
         game.hazardPrimerSeen = true;
         appendRunLog(MECHANIC_PRIMERS.hazard);
@@ -4545,35 +4568,34 @@ function applyPartsDeltas(events: readonly CombatEvent[]): void {
     }
     if (event.type === 'damage' && event.unitId !== 'player'
       && event.sourceId !== undefined && event.amount > 0) {
-      const taker = viewState().enemies.find((e) => e.id === event.unitId);
-      const source = viewState().enemies.find((e) => e.id === event.sourceId);
-      const what = source
-        ? fighterName(source).toUpperCase()
-        : event.sourceId === 'hazard' ? 'THE TOMB' : event.sourceId.toUpperCase();
-      if (taker) appendRunLog(`${fighterName(taker).toUpperCase()} TOOK ${event.amount} - ${what}${armorPlate(event.absorbed)}`);
+      const taker = enemyById(event.unitId);
+      if (taker) {
+        appendRunLog(`${damageSourceSubject(event.sourceId)} strikes the ${logFighterName(taker)} for ${event.amount}${armorTurns(event.absorbed)}.`);
+      }
     }
     if (event.type === 'repair' && event.amount > 0) {
       if (event.unitId === 'player') {
-        appendRunLog(`REPAIRED ${event.amount} - CANTOR`);
+        appendRunLog(`You restore ${event.amount} integrity.`);
       } else {
-        const unit = viewState().enemies.find((e) => e.id === event.unitId);
-        if (unit) appendRunLog(`REPAIRED ${event.amount} - ${fighterName(unit).toUpperCase()}`);
+        const unit = enemyById(event.unitId);
+        if (unit) appendRunLog(`The ${logFighterName(unit)} restores ${event.amount}.`);
       }
     }
     if (event.type === 'armorGain') {
-      appendRunLog(`ARMORED ${event.amount} - ${event.sources.join(' - ')}`);
+      const sources = event.sources.length > 0 ? ` from ${event.sources.map(sentenceCaseSource).join(', ')}` : '';
+      appendRunLog(`You gain ${event.amount} armor${sources}.`);
     }
     if (event.type === 'plate' && event.amount > 0) {
-      const unit = viewState().enemies.find((e) => e.id === event.unitId);
-      if (unit) appendRunLog(`${fighterName(unit).toUpperCase()} PLATES ${event.amount} - CHORUS ECHO`);
+      const unit = enemyById(event.unitId);
+      if (unit) appendRunLog(`The ${logFighterName(unit)} gains ${event.amount} armor from the chorus.`);
     }
     if (event.type === 'spawn' && event.typeId === 'corrupted-servitor') {
-      appendRunLog('THE CHOIR TITHES - A SERVITOR RISES');
+      appendRunLog('The choir tithes: a servitor rises.');
     }
     if (event.type === 'reassemble') {
-      const unit = viewState().enemies.find((e) => e.id === event.unitId);
+      const unit = enemyById(event.unitId);
       if (unit && REAPABLE_TYPES.has(unit.typeId)) {
-        appendRunLog(`${fighterName(unit).toUpperCase()} REASSEMBLES`);
+        appendRunLog(`The ${logFighterName(unit)} reassembles its husk.`);
         say(`${fighterName(unit).toUpperCase()} REASSEMBLES`);
       }
     }
@@ -4861,7 +4883,7 @@ loadPriest3DFrames().catch(() => {});
 applyOptions();
 const saveOutcome = readSaveOutcome(localStorage);
 function adoptMigratedSave(save: SaveData): void {
-  appendRunLog('SAVE MIGRATED - THE MACHINE-SPIRIT ADAPTS');
+  appendRunLog('Save migrated.');
   for (const note of save.migrationNotes ?? []) appendRunLog(note);
   writeSave(localStorage, save);
 }
@@ -4878,10 +4900,10 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
     adoptMigratedSave(saveOutcome.save);
   }
   if (saveOutcome.kind === 'corrupt') {
-    appendRunLog('THE SAVE IS CORRUPT - A NEW RUN BEGINS');
+    appendRunLog('Save is corrupt. A new run begins.');
     say('THE SAVE IS CORRUPT - A NEW RUN BEGINS');
   } else if (saveOutcome.kind === 'outdated') {
-    appendRunLog('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
+    appendRunLog('Save version does not match. A new run begins.');
     say('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
   }
   openNewGamePrompt();
