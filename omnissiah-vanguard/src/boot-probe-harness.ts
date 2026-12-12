@@ -192,4 +192,40 @@ function makeStorage(): Storage {
     setItem: (k: string, v: string) => void map.set(k, String(v)),
   };
 }
+const registry = new Map<string, any>();
+makeElement('canvas', registry, 'board');
+makeElement('canvas', registry, 'portrait');
+const bodyEl = makeElement('body', registry);
+const documentEl: any = {
+  body: bodyEl,
+  activeElement: null,
+  documentElement: makeElement('html', registry),
+  fonts: { ready: { then: () => {} } },
+  getElementById: (id: string) => {
+    if (!registry.has(id)) {
+      const tag = /canvas|portrait$/.test(id) ? 'canvas' : buttonIds.has(id) ? 'button' : 'div';
+      const el = makeElement(tag, registry, id);
+      if (hiddenIds.has(id)) el.classList.add('hidden');
+    }
+    return registry.get(id);
+  },
+  createElement: (tag: string) => makeElement(tag, registry),
+  addEventListener() {},
+  removeEventListener() {},
+  elementFromPoint: (x: number, y: number) => {
+    const band = objectiveBand();
+    if (
+      band
+      && objectiveAcceptsPointers
+      && y >= OBJECTIVE_BAND_TOP
+      && y <= OBJECTIVE_BAND_BOTTOM
+      && x>= band.left
+      && x <= band.right
+    ) {
+      return registry.get('objective') ?? null;
+    }
+    return registry.get('board') ?? null;
+  },
+  querySelectorAll: () => [],
+};
 
