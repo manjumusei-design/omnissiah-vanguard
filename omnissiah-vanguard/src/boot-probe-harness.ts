@@ -1,4 +1,3 @@
-import { MockerRegistry } from 'vitest/mocker.js';
 import indexHtml from '../index.html?raw';
 import styleSource from './style.css?raw';
 
@@ -17,7 +16,6 @@ const OBJECTIVE_CHIP_EDGE_PX = 18;
 const objectiveAcceptsPointers = !/pointer-events:\s*none/.test(
   /^#objective\s*\{([^}]*)\}/m.exec(styleSource)?.[1] ?? '',
 );
-
 function objectiveBand(): { left: number; right: number } | null {
   const span = registry.get('objective');
   if (!span || span.classList.contains('hidden')) return null;
@@ -49,3 +47,4 @@ function universal(): any {
   });
   return root;
 }
+
