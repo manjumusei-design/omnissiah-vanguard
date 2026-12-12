@@ -1,9 +1,8 @@
 import { CARDS, type CardDef, type CardKind } from './cards';
 import type { StanceId } from './combat';
-import { DOCTRINE_DOCS, GLOSSARY, TERRAIN, terrainEntry, type GlossaryEntry, type TerrainEntry } from './codex';
+import { DOCTRINE_DOCS, GLOSSARY, TERRAIN, type GlossaryEntry, type TerrainEntry } from './codex';
 import { FLOOR_MODIFIERS, type ModifierId } from './modifiers';
 import { wrapKeywords } from './glossary';
-import type { TerrainIdentity } from './dungeon';
 import { RELICS, type RelicDef } from './relics';
 import { CRUSADES, DOCTRINES, doctrineSynergies, FUSION_COST, fusedCost, type CrusadeId, type DoctrineId, type RunSummary } from './run';
 import type { ScoreBreakdown, ScoreComponent } from './score';
@@ -198,29 +197,11 @@ export function setTurnBanner(label: TurnBannerLabel | null): void {
   el.textContent = label ?? '';
 }
 
-export function objectiveText(standingChambers: number, boss = false): string {
-  if (standingChambers <= 0) return 'THE DESCENT IS OPEN';
-  if (boss) return 'SLAY THE CANOPTEK TOMB SENTINEL';
-  return `CLEAR THE CHAMBERS (${standingChambers} STAND) - FIND THE DESCENT`;
-}
-
-export function setObjective(text: string): void {
-  requireElement('objective').textContent = text;
-}
-
 export function setFloorChip(floorNumber: number, modifier: ModifierId | null = null): void {
   const el = requireElement('floor-chip');
   const entry = modifier === null ? null : FLOOR_MODIFIERS[modifier];
-  el.textContent = `FLOOR ${floorNumber}` + (entry === null ? '' : ` - ${entry.name}`);
+  el.textContent = `FLOOR ${floorNumber}`;
   el.setAttribute('title', entry === null ? '' : entry.codexLine);
-}
-
-export function setTerrainChip(terrain: TerrainIdentity | null): void {
-  const el = requireElement('terrain-chip');
-  const entry = terrain === null ? null : terrainEntry(terrain);
-  el.classList.toggle('hidden', entry === null);
-  el.textContent = entry === null ? '' : `TERRAIN: ${entry.name}`;
-  el.setAttribute('title', entry === null ? '' : `OPEN CODEX - ${entry.name}`);
 }
 
 export function stanceChipLabel(stance: StanceId): string | null {
@@ -238,24 +219,6 @@ export function setOverwatchChip(armed: boolean): void {
   const el = requireElement('overwatch-chip');
   el.classList.toggle('hidden', !armed);
   el.textContent = 'OVERWATCH ARMED';
-}
-
-export function setChargeReadout(count: number): void {
-  const el = requireElement('charge-chip');
-  el.classList.toggle('hidden', count === 0);
-  el.textContent = `CHARGES: ${count}`;
-}
-
-export function setPileReadout(counts: { draw: number; discard: number } | null): void {
-  const el = requireElement('pile-chip');
-  el.classList.toggle('hidden', counts === null);
-  el.textContent = counts === null ? '' : `DRAW ${counts.draw} / DISCARD ${counts.discard}`;
-}
-
-export function setCrusadePlate(crusade: CrusadeId | null): void {
-  const el = requireElement('crusade-plate');
-  el.classList.toggle('hidden', crusade === null);
-  el.textContent = crusade === null ? '' : CRUSADES[crusade].name;
 }
 
 export interface BossPlateView {

@@ -16,11 +16,7 @@
     </div>
     <div id="stage">
       <canvas id="board"></canvas>
-      <div id="top-unit">
-        <span id="floor-chip"></span>
-        <span id="objective"></span>
-        <span id="turn-banner" class="hidden"></span>
-      </div>
+      <div id="top-unit"></div>
       <div id="rail-left">
         <div id="log-panel">
           <p id="log-title">SERVICE LOG</p>
@@ -29,11 +25,13 @@
         </div>
       </div>
       <div id="rail-east">
+        <span id="floor-chip"></span>
         <div id="rail-west">
           <span id="energy"></span>
           <span id="integrity"></span>
           <button id="codex-toggle" type="button">CODEX</button>
         </div>
+        <span id="turn-banner" class="hidden"></span>
         <div id="hud-actions">
           <button id="confirm" type="button" disabled>CONFIRM</button>
           <button id="cancel" type="button" disabled>CANCEL</button>
