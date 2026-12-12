@@ -508,6 +508,10 @@ crusadeDecline.textContent = CRUSADE_DECLINE_LABEL;
 const beginTrainingButton = requireElement<HTMLButtonElement>('begin-training');
 const directDeploymentButton = requireElement<HTMLButtonElement>('direct-deployment');
 const newGameDeclineButton = requireElement<HTMLButtonElement>('new-game-decline');
+const titleExtras = requireElement<HTMLElement>('title-extras');
+const titleCodexButton = requireElement<HTMLButtonElement>('title-codex');
+const titleHistoryButton = requireElement<HTMLButtonElement>('title-history');
+const titleOptionsButton = requireElement<HTMLButtonElement>('title-options');
 const newGameActions = requireElement<HTMLElement>('new-game-actions');
 const replayTutorialButton = requireElement<HTMLButtonElement>('options-replay-tutorial');
 const tutorialConfirmPanel = requireElement<HTMLElement>('tutorial-confirm');
@@ -720,14 +724,16 @@ function hideMenuOverlays(): void {
 }
 
 function refreshCharterChrome(): void {
-  const charterUp = !charterOverlay.classList.contains('hidden')
-    || !startOverlay.classList.contains('hidden');
-  railEast.classList.toggle('hidden', charterUp);
-  topUnit.classList.toggle('hidden', charterUp);
-  handBar.classList.toggle('hidden', charterUp);
-  railLeft.inert = charterUp;
-  railEast.inert = charterUp;
-  newGameOverlay.inert = charterUp;
+  const charterUp = !charterOverlay.classList.contains('hidden');
+  const gateUp = charterUp || !startOverlay.classList.contains('hidden');
+  const menuUp = gateUp || !newGameOverlay.classList.contains('hidden');
+  railEast.classList.toggle('hidden', menuUp);
+  topUnit.classList.toggle('hidden', menuUp);
+  handBar.classList.toggle('hidden', menuUp);
+  railLeft.inert = menuUp;
+  railEast.inert = menuUp;
+  newGameOverlay.inert = gateUp;
+  titleExtras.inert = charterUp;
 }
 
 function armAudio(): void {
@@ -1046,6 +1052,7 @@ function showCharter(title: string, body: string): void {
   if (charterAcknowledged) return;
   if (pendingResume !== null) return;
   if (!startOverlay.classList.contains('hidden')) return;
+  if (!newGameOverlay.classList.contains('hidden')) return;
   if (game.mode === 'combat' || game.activeFight !== null) return;
   charterTitle.textContent = title;
   charterBody.textContent = body;
@@ -3954,6 +3961,7 @@ function openNewGamePrompt(): boolean {
     newGameTrainingNote.classList.toggle('hidden', !consumeTutorialPending(localStorage));
   }
   newGameOverlay.classList.remove('hidden');
+  refreshCharterChrome();
   return true;
 }
 
@@ -3987,6 +3995,7 @@ function armBoardCloseGrace(): void {
 beginTrainingButton.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
   newGameOverlay.classList.add('hidden');
+  refreshCharterChrome();
   runAdopted = true;
   startTutorial();
 });
@@ -4001,10 +4010,13 @@ directDeploymentButton.addEventListener('click', (e) => {
     closeCrusadeOffer();
   }
   persistSnapshot();
+  showCharter(CHARTER_TITLE, CHARTER_BODY);
+  newGameOverlay.classList.toggle('hidden', charterOverlay.classList.contains('hidden'));
 });
 
 function declineNewGame(): void {
   newGameOverlay.classList.add('hidden');
+  refreshCharterChrome();
   persistSave();
 }
 
@@ -4016,6 +4028,7 @@ newGameDeclineButton.addEventListener('click', (e) => {
 function acknowledgeCharter(): void {
   charterAcknowledged = true;
   charterOverlay.classList.add('hidden');
+  newGameOverlay.classList.add('hidden');
   if (crusadeOfferPending) showCrusadeOffer();
   else refreshCharterChrome();
 }
@@ -4068,7 +4081,7 @@ restartButton.addEventListener('click', () => {
 
 function disarmAbandon(): void {
   abandonArmed = false;
-  abandonButton.textContent = 'ABANDON';
+  abandonButton.textContent = 'NEW EXPEDITION';
   abandonButton.classList.remove('armed');
 }
 
@@ -4090,7 +4103,7 @@ abandonButton.addEventListener('click', () => {
   }
   if (!abandonArmed) {
     abandonArmed = true;
-    abandonButton.textContent = 'ABANDON - CLICK AGAIN TO BURY THE RUN';
+    abandonButton.textContent = 'NEW EXPEDITION - CLICK AGAIN TO BURY THE SLEEPING RUN';
     abandonButton.classList.add('armed');
     return;
   }
@@ -4101,12 +4114,17 @@ abandonButton.addEventListener('click', () => {
   openNewGamePrompt();
 });
 
-optionsToggle.addEventListener('click', () => {
+function openOptions(): void {
   refreshOptionsControls();
   hideTip();
   optionsPanel.classList.remove('hidden');
   audio.play('optionsOpen');
-});
+}
+
+optionsToggle.addEventListener('click', openOptions);
+titleCodexButton.addEventListener('click', openCodex);
+titleHistoryButton.addEventListener('click', openHistory);
+titleOptionsButton.addEventListener('click', openOptions);
 
 optionsClose.addEventListener('click', () => {
   optionsPanel.classList.add('hidden');
@@ -4874,6 +4892,7 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
     appendRunLog('Save version does not match. A new run begins.');
     say('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
   }
+  charterOverlay.classList.add('hidden');
   openNewGamePrompt();
 }
 
