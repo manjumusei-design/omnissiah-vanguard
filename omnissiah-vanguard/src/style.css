@@ -3056,6 +3056,65 @@ body.no-motion .tutorial-popup-continue {
   z-index: 15;
 }
 
+#modifier-panel.hidden {
+  display: none;
+}
+
+#modifier-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--near-black);
+  opacity: 0.78;
+}
+
+#modifier-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(560px, calc(100vh - 96px));
+  overflow-y: auto;
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  padding: max(10px, calc(20px * var(--ui-scale))) max(14px, calc(28px * var(--ui-scale)));
+  background: var(--void-dark);
+  border: 2px solid var(--brass);
+}
+
+#modifier-title {
+  margin: 0;
+  letter-spacing: 2px;
+  font-weight: bold;
+  color: var(--brass);
+}
+
+.modifier-section-title {
+  margin: 6px 0 0;
+  letter-spacing: 1px;
+  font-weight: bold;
+  color: var(--bone);
+}
+
+.modifier-section-line {
+  margin: 4px 0 0;
+  color: var(--bone);
+  line-height: 1.45;
+}
+
+#modifier-close {
+  align-self: center;
+  margin-top: 6px;
+  background: var(--deep-red);
+  color: var(--bone);
+  border: 1px solid var(--brass);
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
 
 #integrity {
   order: -1;
