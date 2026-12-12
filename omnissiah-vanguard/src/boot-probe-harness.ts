@@ -1,5 +1,8 @@
+//Ai helped me with this
 import indexHtml from '../index.html?raw';
 import styleSource from './style.css?raw';
+import { fighterName } from './combat';
+import { stringify } from 'vitest/utils.js';
 
 const hiddenIds = new Set(
   [...indexHtml.matchAll(/id="([^"]+)"[^>]*class="[^"]*hidden/g)].map((m) => m[1]),
@@ -46,5 +49,147 @@ function universal(): any {
     },
   });
   return root;
+}
+
+function makeClassList(): any {
+  const set = new Set<string>();
+  return {
+    add: (...names: string[]) => names.forEach((n) => set.add(n)),
+    remove: (...names: string[]) => names.forEach((n) => set.delete(n)),
+    contains: (n: string) => set.has(n),
+    toggle(name: string, force?: boolean) {
+      const has = set.has(name);
+      const want = force === undefined ? !has : force;
+      if (want) set.add(name);
+      else set.delete(name);
+      return want;
+    },
+  };
+}
+
+class FakeElement{}
+function makeElement(tag: string, registry: Map<string, any>, id?: string): any {
+  const el: any = new FakeElement();
+  const attributes: Record<string, string> = {};
+  Object.assign(el, {
+    tagName: tag.toUpperCase(),
+    id: id ?? '',
+    children: [],
+    dataset: {},
+    style: {
+      setProperty() {},
+      getPropertyValue: () => '',
+      removeProperty() {},
+    },
+    disabled: false,
+    innerHTML: '',
+    value: '',
+    checked: false,
+    clientWidth: 1280,
+    clientHeight: 720,
+    width: 1280,
+    height: 720,
+    classList: makeClassList(),
+    handlers: {} as Record<string, ((e?: any) => void)[]>,
+    addEventListener(name: string, handler: (e?: any) => void) {
+      const list = (el.handlers[name] ??= []);
+      if (!list.includes(handler)) list.push(handler);
+    },
+    removeEventListener(name: string, handler: (e?: any) => void) {
+      const list = el.handlers[name];
+      if (!list) return;
+      const at = list.indexOf(handler);
+      if (at >= 0) list.splice(at, 1);
+    },
+    dispatch(name: string, event?: Record<string, unknown>) {
+      for (const handler of el.handlers[name] ?? []) {
+        handler({ target: el, preventDefault() {}, ...event });
+      }
+    },
+    setAttribute(name: string, value: string) {
+      attributes[name] = String(value);
+    },
+    getAttribute: (name: string) => (name in attributes ? attributes[name] : null),
+    appendChild(child: any) {
+      el.children.push(child);
+      return child;
+    },
+    insertBefore(child: any, anchor?: any) {
+      const at = anchor === undefined ? el.children.length : el.children.indexOf(anchor);
+      if (at === -1) el.children.push(child);
+      else el.children.splice(at, 0, child);
+      return child;
+    },
+    after(...nodes: any[]) {
+      for (const node of nodes ?? []) {
+        if (node && typeof node.id === 'string' && node.id !== '' && !registry.has(node.id)) {
+          registry.set(node.id, node);
+        }
+      }
+      return el;
+    },
+    before(...nodes: any[]) {
+      for (const node of nodes ?? []) {
+        if (node && typeof node.id === 'string' && node.id !== '' && !registry.has(node.id)) {
+          registry.set(node.id, node);
+        }
+      }
+      return el;
+    },
+    append: () => el,
+    prepend: () => el,
+    replaceWith: () => el,
+    replaceChildren() {},
+    removeChild() {},
+    remove() {
+      const ownId = el.id;
+      if (ownId !== '' && registry.get(ownId) === el) registry.delete(ownId);
+    },
+    contains: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: (selector: string) => (selector === '.card' && String(el.className).includes('card') ? el : null),
+    focus() {
+      if (el.disabled === true) return;
+      documentEl.activeElement = el;
+    },
+    blur() {
+      if (documentEl.activeElement === el) documentEl.activeElement = null;
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720 }),
+  });
+  let textContentValue = '';
+  Object.defineProperty(el, 'textContent', {
+    get: () => textContentValue,
+    set: (value: unknown) => {
+      textContentValue = String(value);
+      el.children.length = 0;
+    },
+  });
+  Object.defineProperty(el, 'fstChild', {
+    get: () => el.children[0] ?? null,
+  });
+  Object.defineProperty(el, 'lastChild', {
+    get: () => el.children[el.children.length - 1] ?? null,
+  });
+  if (tag === 'canvas') {
+    el.getContext = () => universal();
+  }
+  if (id !== undefined) registry.set(id, el);
+  return el;
+}
+
+function makeStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    key: (i: number) => [...map.keys()][i] ?? null,
+    removeItem: (k: string) => void map.delete(k),
+    setItem: (k: string, v: string) => void map.set(k, String(v)),
+  };
 }
 
