@@ -39,6 +39,7 @@ import {
   facingFromDelta,
   fighterName,
   healCastDoesNothing,
+  isRear,
   maxHpForRelics,
   movePlayer,
   playerMaxHp,
@@ -166,7 +167,7 @@ import { castHint, castStageTargeting, castTargeting, isNoTargetCast, legalTarge
 import { MessageStack, sentenceCase } from './messages';
 import { tileKey } from './threat';
 import { RELICS, hasRelicHook } from './relics';
-import { drawFloorModifier, modifierById, stormRearms } from './modifiers';
+import { drawFloorModifier, modifierById, stormRearms, FLOOR_MODIFIERS } from './modifiers';
 import { ACTS, actOf, biomeFor, modifierNoneOdds, resolveDescent } from './floorFlow';
 import { genetorGreeting } from './genetor';
 import {
@@ -278,6 +279,8 @@ import {
   parseTutorialFloor,
   tutorialGlowTiles,
   TUTORIAL_DECK,
+  TUTORIAL_REWARD,
+  tutorialRooms,
   type TutorialEventName,
   type TutorialGlowState,
   type TutorialHost,
@@ -485,6 +488,10 @@ const colorblindBox = requireElement<HTMLInputElement>('options-colorblind');
 const codexToggle = requireElement<HTMLButtonElement>('codex-toggle');
 const codexPanel = requireElement<HTMLElement>('codex');
 const codexClose = requireElement<HTMLButtonElement>('codex-close');
+const modifierPanel = requireElement<HTMLElement>('modifier-panel');
+const modifierBody = requireElement<HTMLElement>('modifier-body');
+const modifierInfo = requireElement<HTMLButtonElement>('modifier-info');
+const modifierClose = requireElement<HTMLButtonElement>('modifier-close');
 const codexIndex = requireElement<HTMLElement>('codex-index');
 const codexDetail = requireElement<HTMLElement>('codex-detail');
 const newGameOverlay = requireElement<HTMLElement>('new-game');
@@ -711,18 +718,20 @@ function hideMenuOverlays(): void {
   startOverlay.classList.add('hidden');
   newGameOverlay.classList.add('hidden');
   charterOverlay.classList.add('hidden');
+  modifierPanel.classList.add('hidden');
   refreshCharterChrome();
 }
 
 function refreshCharterChrome(): void {
-  const charterUp = !charterOverlay.classList.contains('hidden')
-    || !startOverlay.classList.contains('hidden');
-  railEast.classList.toggle('hidden', charterUp);
-  topUnit.classList.toggle('hidden', charterUp);
-  handBar.classList.toggle('hidden', charterUp);
-  railLeft.inert = charterUp;
-  railEast.inert = charterUp;
-  newGameOverlay.inert = charterUp;
+  const charterUp = !charterOverlay.classList.contains('hidden');
+  const gateUp = charterUp || !startOverlay.classList.contains('hidden');
+  const menuUp = gateUp || !newGameOverlay.classList.contains('hidden');
+  railEast.classList.toggle('hidden', menuUp);
+  topUnit.classList.toggle('hidden', menuUp);
+  handBar.classList.toggle('hidden', menuUp);
+  railLeft.inert = menuUp;
+  railEast.inert = menuUp;
+  newGameOverlay.inert = gateUp;
 }
 
 function armAudio(): void {
@@ -844,7 +853,8 @@ function replaceState(next: CombatState): void {
 
 function threatShown(): boolean {
   if (viewState().scannedTurns > 0) return true;
-  return (showThreat ?? false) || (tutorialController?.wantsThreatOverlay() ?? false);
+  if (showThreat !== null) return showThreat;
+  return tutorialController?.wantsThreatOverlay() ?? false;
 }
 
 function refreshThreatButton(): void {
@@ -1041,6 +1051,7 @@ function showCharter(title: string, body: string): void {
   if (charterAcknowledged) return;
   if (pendingResume !== null) return;
   if (!startOverlay.classList.contains('hidden')) return;
+  if (!newGameOverlay.classList.contains('hidden')) return;
   if (game.mode === 'combat' || game.activeFight !== null) return;
   charterTitle.textContent = title;
   charterBody.textContent = body;
@@ -1234,6 +1245,7 @@ function tutorialTile(tile: string): TileKind {
     case '#':
     case 'm':
       return 'wall';
+    case 'e': return 'floor';
     case 'h': return 'hazard';
     case 'c': return 'console';
     case 's': return 'shrine';
@@ -1243,20 +1255,27 @@ function tutorialTile(tile: string): TileKind {
 
 function tutorialFloor(): DungeonFloor {
   const parsed = parseTutorialFloor();
-  const room: Room = {
+  const rooms = tutorialRooms();
+  const board = parsed.tiles.map((row) => row.map(tutorialTile));
+  const fightRoom: Room = {
     id: 'tutorial-floor',
-    x: 1,
-    y: 1,
-    w: parsed.width - 2,
-    h: parsed.height - 2,
-    center: { x: Math.floor(parsed.width / 2), y: Math.floor(parsed.height / 2) },
+    ...rooms.fight,
+    center: { ...parsed.warrior },
     type: 'start',
   };
-  const board = parsed.tiles.map((row) => row.map(tutorialTile));
+  const exitRoom: Room = {
+    id: 'tutorial-exit',
+    ...rooms.exit,
+    center: {
+      x: rooms.exit.x + Math.floor(rooms.exit.w / 2),
+      y: rooms.exit.y + Math.floor(rooms.exit.h / 2),
+    },
+    type: 'exit',
+  };
   return {
     board,
-    rooms: [room],
-    startRoomId: room.id,
+    rooms: [fightRoom, exitRoom],
+    startRoomId: fightRoom.id,
     gridW: parsed.width,
     gridH: parsed.height,
     entry: { ...parsed.priestStart },
@@ -1350,8 +1369,21 @@ const tutorialHost: TutorialHost = {
   finishTutorial: () => {
     tutorialController = null;
     clearTutorialPending(localStorage);
+    audio.play('descendSweep');
     newRun();
     persistSave();
+  },
+  skipTutorial: skipTutorial,
+  setTaskLine: (task) => {
+    if (task === null) messages.clearNotice();
+    else messages.setBase(task);
+  },
+  onLessonShown: (lesson) => {
+    if (lesson.id === 'the-kill') softenTrainingWarrior();
+    if (lesson.id !== 'reward') return;
+    game.mode = 'reward';
+    refreshHud();
+    openRewards('fight', { context: 'fight', cards: TUTORIAL_REWARD });
   },
   onEvent: (handler) => {
     tutorialEventHandler = handler;
@@ -1361,6 +1393,16 @@ const tutorialHost: TutorialHost = {
   },
   onLessonChanged: refreshThreatButton,
 };
+
+function skipTutorial(): void {
+  const controller = tutorialController;
+  if (controller === null) return;
+  controller.destroy();
+  tutorialController = null;
+  clearTutorialPending(localStorage);
+  newRun();
+  persistSave();
+}
 
 function startTutorial(): void {
   if (tutorialController === null) tutorialController = createTutorialController(tutorialHost);
@@ -1649,6 +1691,9 @@ function afterMove(): void {
   const vs = viewState();
   presenter.snapFacing(vs.player.facing);
   emitTutorial('walk');
+  if (vs.enemies.some((enemy) => enemy.hp > 0 && isRear(vs.player.pos, enemy))) {
+    emitTutorial('move-behind');
+  }
   if (game.floor.board[vs.player.pos.y]?.[vs.player.pos.x] === 'console') touchConsole();
   afterAction();
 }
@@ -1714,9 +1759,26 @@ function writeExploreSnapshot(): void {
   persistSnapshot({ ...snapshotSave(), mode: 'explore' });
 }
 
+function softenTrainingWarrior(): void {
+  const fight = game.activeFight;
+  if (fight === null) return;
+  game.activeFight = {
+    ...fight,
+    enemies: fight.enemies.map((enemy) => (enemy.hp > 0 && enemy.typeId === 'warrior'
+      ? { ...enemy, hp: 1 }
+      : enemy)),
+  };
+  refreshHud();
+}
+
 function winFight(): void {
   if (tutorialController !== null) {
-    startTutorialRun();
+    game.playerHp = viewState().player.hp;
+    if (tutorialController.currentLesson()?.id === 'the-kill') {
+      emitTutorial('kill');
+    } else {
+      tutorialController.restartLesson();
+    }
     return;
   }
   if (game.mode === 'won' || game.mode === 'lost') return;
@@ -1892,7 +1954,7 @@ function runIsDead(): boolean {
 function loseRun(): void {
   if (game.mode === 'lost') return;
   if (tutorialController !== null) {
-    tutorialController.start();
+    tutorialController.restartLesson();
     return;
   }
   audio.play('deathDrone');
@@ -2598,6 +2660,10 @@ function arrive(pos: GridPos, startedInsideSanctum: boolean, isPathTerminal: boo
   }
   if (room) {
     if (room.type === 'exit') {
+      if (tutorialController !== null) {
+        emitTutorial('reach-exit');
+        return;
+      }
       if (startedInsideSanctum) persistSave();
       else if (isPathTerminal && exitSanctumAt(pos) !== null) {
         say('Exit chamber - the forge awaits');
@@ -3836,7 +3902,12 @@ window.addEventListener('keydown', (e) => {
   presenter.skipPan();
   const codexOpen = !codexPanel.classList.contains('hidden');
   const historyOpen = !historyPanel.classList.contains('hidden');
+  const modifiersOpen = !modifierPanel.classList.contains('hidden');
   if (e.key === 'Escape') {
+    if (modifiersOpen) {
+      closeModifierPanel();
+      return;
+    }
     if (historyOpen) {
       closeHistory();
       return;
@@ -3944,6 +4015,7 @@ function openNewGamePrompt(): boolean {
     newGameTrainingNote.classList.toggle('hidden', !consumeTutorialPending(localStorage));
   }
   newGameOverlay.classList.remove('hidden');
+  refreshCharterChrome();
   return true;
 }
 
@@ -3977,6 +4049,7 @@ function armBoardCloseGrace(): void {
 beginTrainingButton.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
   newGameOverlay.classList.add('hidden');
+  refreshCharterChrome();
   runAdopted = true;
   startTutorial();
 });
@@ -3991,10 +4064,13 @@ directDeploymentButton.addEventListener('click', (e) => {
     closeCrusadeOffer();
   }
   persistSnapshot();
+  showCharter(CHARTER_TITLE, CHARTER_BODY);
+  newGameOverlay.classList.toggle('hidden', charterOverlay.classList.contains('hidden'));
 });
 
 function declineNewGame(): void {
   newGameOverlay.classList.add('hidden');
+  refreshCharterChrome();
   persistSave();
 }
 
@@ -4006,6 +4082,7 @@ newGameDeclineButton.addEventListener('click', (e) => {
 function acknowledgeCharter(): void {
   charterAcknowledged = true;
   charterOverlay.classList.add('hidden');
+  newGameOverlay.classList.add('hidden');
   if (crusadeOfferPending) showCrusadeOffer();
   else refreshCharterChrome();
 }
@@ -4058,7 +4135,7 @@ restartButton.addEventListener('click', () => {
 
 function disarmAbandon(): void {
   abandonArmed = false;
-  abandonButton.textContent = 'ABANDON';
+  abandonButton.textContent = 'NEW EXPEDITION';
   abandonButton.classList.remove('armed');
 }
 
@@ -4080,7 +4157,7 @@ abandonButton.addEventListener('click', () => {
   }
   if (!abandonArmed) {
     abandonArmed = true;
-    abandonButton.textContent = 'ABANDON - CLICK AGAIN TO BURY THE RUN';
+    abandonButton.textContent = 'NEW EXPEDITION - CLICK AGAIN TO BURY THE SLEEPING RUN';
     abandonButton.classList.add('armed');
     return;
   }
@@ -4205,6 +4282,39 @@ function selectCodexEntry(id: string): void {
   renderCodex();
 }
 
+function appendModifierSection(title: string, lines: readonly string[]): void {
+  const heading = document.createElement('p');
+  heading.className = 'modifier-section-title';
+  heading.textContent = title;
+  modifierBody.appendChild(heading);
+  for (const line of lines) {
+    const entry = document.createElement('p');
+    entry.className = 'modifier-section-line';
+    entry.textContent = line;
+    modifierBody.appendChild(entry);
+  }
+}
+
+function openModifierPanel(): void {
+  if (blockingOverlayId() !== null || presenter.busy) return;
+  modifierBody.textContent = '';
+  const modifier = game.run.floorModifier === null ? null : FLOOR_MODIFIERS[game.run.floorModifier];
+  appendModifierSection(`FLOOR ${game.floorNumber} - ${modifier?.name ?? 'NO MODIFIER'}`, [
+    modifier?.codexLine ?? 'This floor carries no modifier.',
+  ]);
+  const crusade = game.run.crusade === null ? null : CRUSADES[game.run.crusade];
+  appendModifierSection(
+    crusade === null ? 'NO CRUSADE SWORN' : `SWORN CRUSADE - ${crusade.name}`,
+    crusade === null ? ['No crusade is sworn on this run.'] : [...crusade.drawback, ...crusade.payoff],
+  );
+  hideTip();
+  modifierPanel.classList.remove('hidden');
+}
+
+function closeModifierPanel(): void {
+  modifierPanel.classList.add('hidden');
+}
+
 function openCodex(): void {
   if (codexSelected === null) {
     const unlockedMap = codexUnlockedNow();
@@ -4215,7 +4325,6 @@ function openCodex(): void {
   hideTip();
   codexPanel.classList.remove('hidden');
   audio.play('codexOpen');
-  emitTutorial('codex-open');
 }
 
 function openCodexAt(entryId: string): void {
@@ -4224,7 +4333,6 @@ function openCodexAt(entryId: string): void {
   hideTip();
   codexPanel.classList.remove('hidden');
   audio.play('codexOpen');
-  emitTutorial('codex-open');
 }
 
 function closeCodex(): void {
@@ -4281,6 +4389,19 @@ hudCollapse.addEventListener('click', () => {
 });
 
 codexClose.addEventListener('click', closeCodex);
+
+modifierInfo.addEventListener('click', () => {
+  if (modifierPanel.classList.contains('hidden')) openModifierPanel();
+  else closeModifierPanel();
+});
+modifierClose.addEventListener('click', closeModifierPanel);
+
+document.addEventListener('pointerdown', (ev) => {
+  if (modifierPanel.classList.contains('hidden')) return;
+  const target = ev.target as Node | null;
+  if (target && (modifierPanel.contains(target) || modifierInfo.contains(target))) return;
+  closeModifierPanel();
+});
 
 const HISTORY_MONTHS = [
   'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
@@ -4697,7 +4818,8 @@ function openRewards(context: RewardContext, pending?: PendingRewardData): void 
   const leave = context === 'fight'
     ? () => {
       closeFight();
-      offerFirstCrusade();
+      if (tutorialController !== null) emitTutorial('reward-taken');
+      else offerFirstCrusade();
     }
     : () => {
       armBoardCloseGrace();
@@ -4818,6 +4940,7 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
     appendRunLog('Save version does not match. A new run begins.');
     say('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
   }
+  charterOverlay.classList.add('hidden');
   openNewGamePrompt();
 }
 
@@ -5256,6 +5379,8 @@ interface OmvTestHook {
   jumpFloor(floorNumber: number): { ok: boolean; error?: string };
   drain(): void;
   teleport(x: number, y: number): { ok: boolean; error?: string };
+  tutorialEvent(name: TutorialEventName): void;
+  tutorialSkip(): void;
   woundEnemy(unitId: string, amount: number): WoundEnemyReport;
   endTurn(): void;
   seedRng(n: number): void;
@@ -5284,6 +5409,7 @@ function blockingOverlayId(): string | null {
   if (tutorialController !== null) return 'tutorial-overlay';
   if (!overlay.classList.contains('hidden')) return 'overlay';
   if (!historyPanel.classList.contains('hidden')) return 'history';
+  if (!modifierPanel.classList.contains('hidden')) return 'modifier-panel';
   if (!codexPanel.classList.contains('hidden')) return 'codex';
   if (!optionsPanel.classList.contains('hidden')) return 'options';
   if (!deckViewerPanel.classList.contains('hidden')) return 'deck-viewer';
@@ -5571,6 +5697,12 @@ const omvTestHook: OmvTestHook = {
     }
     if (!presenter.busy) presenter.snap(viewState());
     queuedEndTurn.settle(requestEndTurn);
+  },
+  tutorialEvent(name) {
+    emitTutorial(name);
+  },
+  tutorialSkip() {
+    skipTutorial();
   },
   endTurn() {
     requestEndTurn();

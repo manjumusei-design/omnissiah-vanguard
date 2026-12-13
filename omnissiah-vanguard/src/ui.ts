@@ -964,7 +964,6 @@ export function renderUpgradeRows(
     host.appendChild(row);
   }
 }
-//here
 export function renderUpgradePicker(
   listHost: HTMLElement,
   previewHost: HTMLElement,
