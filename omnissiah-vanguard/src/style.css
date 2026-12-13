@@ -2963,6 +2963,23 @@ body:has(#new-game:not(.hidden)) #charter-accept:hover {
   background: var(--dark-crimson);
 }
 
+.tutorial-popup-skip {
+  display: block;
+  margin: 8px auto 0;
+  background: transparent;
+  color: var(--ash-gray);
+  border: 0;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 1px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.tutorial-popup-skip:hover {
+  color: var(--bone);
+}
+
 body.no-motion .tutorial-popup,
 body.no-motion .tutorial-popup-continue {
   transition: none;
