@@ -129,11 +129,10 @@ function rebuildFloor(data: SaveData): boolean {
   return true;
 }
 
-function droppedFusedRiteLabel(parents: [string, string]): string {
+function droppedFusedCardLabel(parents: [string, string]): string {
   const names = parents.map((parent) => resolveCard(parent, undefined)?.name ?? null);
-  if (names.every((name) => name === null)) return 'A FUSED RITE';
-  const spoken = names.map((name) => (name ?? 'AN UNKNOWN RITE').toUpperCase());
-  return `THE FUSED RITE ${spoken.join(' + ')}`;
+  if (names.every((name) => name === null)) return 'unknown';
+  return names.map((name) => name ?? 'unknown').join(' + ');
 }
 
 function repairUnrecordedFusions(run: RunState, notes: string[]): boolean {
@@ -151,7 +150,7 @@ function repairUnrecordedFusions(run: RunState, notes: string[]): boolean {
     if (parents.every((parent) => known.has(parent))) {
       repaired.push(...parents);
     } else {
-      notes.push(`MIGRATION DROPPED ${droppedFusedRiteLabel(parents)}`);
+      notes.push(`Removed fused card: ${droppedFusedCardLabel(parents)}.`);
     }
   }
   if (!migrated) return false;
