@@ -2823,6 +2823,38 @@ body:has(#new-game:not(.hidden)) #title-lockup {
   display: block;
 }
 
+#title-extras {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  z-index: 14;
+  display: none;
+  justify-content: center;
+  gap: 10px;
+}
+
+body:has(#start-overlay:not(.hidden)) #title-extras,
+body:has(#new-game:not(.hidden)) #title-extras {
+  display: flex;
+}
+
+#title-extras button {
+  padding: 6px 16px;
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--bone);
+  background: transparent;
+  border: 1px solid var(--brass);
+  cursor: pointer;
+}
+
+#title-extras button:hover {
+  border-color: var(--bone);
+  background: var(--void-dark);
+}
+
 #start-overlay,
 #new-game,
 body:has(#start-overlay:not(.hidden)) #charter,
