@@ -2400,7 +2400,7 @@ body.no-motion .preview-card .art .seal {
   inset: 0;
   background-color: var(--near-black);
   background-image:
-    linear-gradient(180deg, rgba(13, 11, 14, 0.72) 0%, rgba(13, 11, 14, 0.45) 50%, rgba(13, 11, 14, 0.78) 100%),
+    linear-gradient(180deg, rgba(13, 11, 14, 0.28) 0%, rgba(13, 11, 14, 0.04) 36%, rgba(13, 11, 14, 0.82) 57%, rgba(13, 11, 14, 0.92) 100%),
     url('/art/processed/bg-title.png');
   background-size: cover;
   background-position: center;
@@ -2441,10 +2441,6 @@ body.no-motion .preview-card .art .seal {
   display: flex;
   gap: 10px;
   justify-content: center;
-}
-
-#abandon-run {
-  margin-left: 28px;
 }
 
 #abandon-run.armed {
@@ -2794,6 +2790,112 @@ body.no-motion .preview-card .art .seal {
   background: var(--dark-crimson);
 }
 
+#title-lockup {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 324px;
+  z-index: 14;
+  display: none;
+  margin: 0;
+  font-family: 'Pirata One', 'IM Fell English', serif;
+  font-size: 64px;
+  font-weight: normal;
+  line-height: 1;
+  letter-spacing: 7px;
+  text-align: center;
+  color: var(--bone);
+  text-shadow: 0 3px 0 var(--rust), 0 0 28px rgba(185, 138, 62, 0.4);
+  pointer-events: none;
+}
+
+#title-lockup::after {
+  content: "";
+  display: block;
+  width: 320px;
+  margin: 8px auto 0;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
+}
+
+body:has(#start-overlay:not(.hidden)) #title-lockup,
+body:has(#new-game:not(.hidden)) #title-lockup {
+  display: block;
+}
+
+#start-overlay,
+#new-game,
+body:has(#start-overlay:not(.hidden)) #charter,
+body:has(#new-game:not(.hidden)) #charter {
+  align-items: flex-end;
+  padding-bottom: 36px;
+}
+
+
+#start-overlay-box,
+#new-game-box,
+body:has(#start-overlay:not(.hidden)) #charter-box,
+body:has(#new-game:not(.hidden)) #charter-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 560px;
+  max-width: 560px;
+  min-height: 272px;
+  justify-content: center;
+  padding: 20px 32px;
+}
+
+#start-overlay-note,
+#new-game-note,
+#new-game-training-note,
+body:has(#start-overlay:not(.hidden)) #charter-body,
+body:has(#new-game:not(.hidden)) #charter-body {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--bone);
+}
+
+#start-overlay-actions,
+#new-game-actions {
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+#start-overlay button,
+#new-game button,
+body:has(#start-overlay:not(.hidden)) #charter button,
+body:has(#new-game:not(.hidden)) #charter button {
+  min-width: 280px;
+  padding: 9px 14px;
+  font-size: 12px;
+}
+
+#start-overlay #resume-run,
+#new-game #new-game-actions button:first-child,
+body:has(#start-overlay:not(.hidden)) #charter-accept,
+body:has(#new-game:not(.hidden)) #charter-accept {
+  padding: 13px 14px;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  background: var(--brass);
+  border-color: var(--bone);
+  color: var(--near-black);
+}
+
+#start-overlay #resume-run:hover,
+#new-game #new-game-actions button:first-child:hover,
+body:has(#start-overlay:not(.hidden)) #charter-accept:hover,
+body:has(#new-game:not(.hidden)) #charter-accept:hover {
+  background: var(--parchment-dark);
+}
+
+#start-overlay-run {
+  color: var(--brass);
+  font-size: 13px;
+}
+
 
 #options-replay-tutorial {
   margin: 0 0 10px;
@@ -2805,7 +2907,7 @@ body.no-motion .preview-card .art .seal {
   inset: 0;
   z-index: 13;
   display: flex;
-  
+
   align-items: flex-end;
   justify-content: center;
   padding-bottom: calc(312px * var(--ui-scale));
@@ -2826,201 +2928,4 @@ body.no-motion .preview-card .art .seal {
   text-align: center;
   zoom: var(--ui-scale);
   transition: opacity 0.2s ease-out;
-}
-
-.tutorial-popup-title {
-  margin: 0 0 10px;
-  letter-spacing: 2px;
-  font-weight: bold;
-  color: var(--brass);
-  font-size: 14px;
-}
-
-.tutorial-popup-paragraph {
-  margin: 0 0 10px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--readout-ink);
-  text-align: left;
-}
-
-.tutorial-popup-continue {
-  min-height: max(30px, calc(30px / var(--ui-scale)));
-  background: var(--deep-red);
-  color: var(--bone);
-  border: 1px solid var(--brass);
-  font-family: inherit;
-  font-size: 11px;
-  letter-spacing: 1px;
-  padding: 6px 22px;
-  cursor: pointer;
-  margin-top: 4px;
-}
-
-.tutorial-popup-continue:hover {
-  background: var(--dark-crimson);
-}
-
-body.no-motion .tutorial-popup,
-body.no-motion .tutorial-popup-continue {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tutorial-popup,
-  .tutorial-popup-continue {
-    transition: none;
-  }
-}
-
-
-#overlay-box,
-#reward-box,
-#deck-viewer-box,
-#codex-box,
-#history-box,
-#sanctum-box,
-#shrine-box,
-#start-overlay-box,
-#options-box,
-#new-game-box,
-#tutorial-confirm-box,
-#charter-box {
-  background-color: var(--near-black);
-}
-
-
-
-#integrity {
-  order: -1;
-}
-
-#rail-west #integrity .bar {
-  width: 100%;
-  justify-content: center;
-  padding: 3px;
-}
-
-#rail-west #integrity .seg {
-  flex: 1 0 auto;
-  width: auto;
-  max-width: 9px;
-  height: 15px;
-}
-
-#rail-west #energy {
-  font-size: 10px;
-}
-
-#rail-east #hud-actions button:disabled {
-  opacity: 1;
-  background: transparent;
-  border: 1px solid color-mix(in srgb, var(--brass) 45%, transparent);
-  color: color-mix(in srgb, var(--bone) 40%, transparent);
-}
-
-#rail-east #end-turn {
-  font-size: max(11px, var(--text-min, 11px));
-  padding: 8px 10px;
-  letter-spacing: 2px;
-}
-
-#rail-east #threat-toggle {
-  font-size: 9px;
-  padding: 3px 6px;
-  letter-spacing: 1px;
-}
-
-#msg {
-  border-left: 3px solid var(--brass);
-  padding-left: 8px;
-  font-size: 12px;
-  letter-spacing: 1px;
-}
-
-#rail-east #hud-actions button:hover:not(:disabled),
-#rail-east #rail-west button:hover {
-  box-shadow:
-    0 0 10px color-mix(in srgb, var(--brass) 45%, transparent),
-    inset 0 0 6px color-mix(in srgb, var(--brass) 22%, transparent);
-}
-
-
-#rail-east #hud-actions button,
-#rail-east #rail-west button {
-  background-image:
-    radial-gradient(circle at 4px 4px, var(--brass) 1.5px, transparent 2.2px),
-    radial-gradient(circle at calc(100% - 4px) 4px, var(--brass) 1.5px, transparent 2.2px),
-    radial-gradient(circle at 4px calc(100% - 4px), var(--brass) 1.5px, transparent 2.2px),
-    radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), var(--brass) 1.5px, transparent 2.2px),
-    linear-gradient(color-mix(in srgb, var(--near-black) 78%, var(--void-dark)), color-mix(in srgb, var(--near-black) 78%, var(--void-dark))),
-    url('/art/processed/hud-plate.png');
-  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, cover, cover;
-  background-position: 0 0, 0 0, 0 0, 0 0, center, center;
-}
-
-
-#turn-banner.player {
-  background-image:
-    linear-gradient(rgba(201, 183, 149, 0.88), rgba(183, 164, 128, 0.88)),
-    url('/art/processed/log-parchment.png');
-  background-size: cover;
-  background-position: center 30%;
-  border-color: var(--deep-red);
-  color: var(--deep-red);
-  text-shadow: none;
-}
-
-#log-title {
-  margin-top: 78px;
-  border-bottom: 1px solid color-mix(in srgb, var(--deep-red) 55%, transparent);
-  padding-bottom: 2px;
-}
-
-.card .blurb,
-.preview-card .blurb {
-  font-size: max(11px, var(--text-min, 11px));
-  line-height: 1.4;
-}
-
-.card .kind,
-.preview-card .kind {
-  letter-spacing: 1px;
-  color: var(--bone);
-}
-
-.card .upgradetag,
-.preview-card .upgradetag {
-  font-size: 9px;
-}
-
-.card .hpcost {
-  font-size: 10px;
-}
-
-.card .name {
-  text-shadow: 0 0 6px color-mix(in srgb, var(--brass) 35%, transparent);
-}
-
-
-#rail-east #hud-actions #confirm,
-#rail-east #hud-actions #cancel,
-#rail-east #hud-actions #threat-toggle,
-#rail-east #hud-actions #end-turn {
-  position: relative;
-  padding-left: 18px;
-}
-
-#rail-east #confirm::before,
-#rail-east #cancel::before,
-#rail-east #threat-toggle::before,
-#rail-east #end-turn::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  background: repeating-linear-gradient(45deg, var(--brass) 0 4px, var(--near-black) 4px 8px);
-  box-shadow: inset -1px 0 0 var(--near-black);
 }
