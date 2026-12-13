@@ -267,3 +267,130 @@ export function tutorialGlowTiles(state: TutorialGlowState): GridPos[] {
       return [];
   }
 }
+
+export function createTutorialController(host: TutorialHost): {
+  start(): void;
+  currentLesson(): TutorialLesson | null;
+  wantsThreatOverlay(): boolean;
+  continueLesson(): void;
+  restartLesson(): void;
+  advanceOnEvent(name: TutorialEventName): void;
+  destroy(): void;
+} {
+  let overlay: HTMLElement | null = null;
+  let popup: HTMLElement | null = null;
+  let index = -1;
+  const unsubscribe = host.onEvent(advanceOnEvent);
+
+  function currentLesson(): TutorialLesson | null {
+    return TUTORIAL_LESSONS[index] ?? null;
+  }
+
+  function wantsThreatOverlay(): boolean {
+    return currentLesson()?.id === 'threat-end-turn';
+  }
+
+  function ensureOverlay(): HTMLElement {
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'tutorial-overlay';
+      host.root.appendChild(overlay);
+    }
+    return overlay;
+  }
+
+  function showLesson(lessonIndex: number): void {
+    const lesson = TUTORIAL_LESSONS[lessonIndex];
+    if (!lesson) return;
+    index = lessonIndex;
+    host.hideParkedTip();
+    host.onLessonChanged?.();
+    host.setTaskLine(lesson.task);
+    host.onLessonShown?.(lesson);
+    const overlayElement = ensureOverlay();
+    popup?.remove();
+    popup = document.createElement('div');
+    popup.className = 'tutorial-popup';
+    const title = document.createElement('h2');
+    title.className = 'tutorial-popup-title';
+    title.textContent = lesson.title;
+    popup.appendChild(title);
+    for (const paragraph of lesson.body) {
+      const body = document.createElement('p');
+      body.className = 'tutorial-popup-paragraph';
+      body.textContent = paragraph;
+      popup.appendChild(body);
+    }
+    if (lesson.advance.kind === 'continue') {
+      const button = document.createElement('button');
+      button.className = 'tutorial-popup-continue';
+      button.textContent = 'CONTINUE';
+      button.addEventListener('click', () => continueLesson());
+      popup.appendChild(button);
+    }
+    const skipButton = document.createElement('button');
+    skipButton.id = 'tutorial-skip';
+    skipButton.className = 'tutorial-popup-skip';
+    skipButton.textContent = 'SKIP THE TRAINING';
+    skipButton.addEventListener('click', () => skip());
+    popup.appendChild(skipButton);
+    overlayElement.appendChild(popup);
+  }
+
+  function advance(): void {
+    const next = index + 1;
+    if (next >= TUTORIAL_LESSONS.length) {
+      popup?.remove();
+      popup = null;
+      overlay?.remove();
+      overlay = null;
+      index = -1;
+      host.setTaskLine(null);
+      host.finishTutorial();
+      return;
+    }
+    showLesson(next);
+  }
+
+  function continueLesson(): void {
+    if (currentLesson()?.advance.kind === 'continue') advance();
+  }
+
+  function restartLesson(): void {
+    host.beginTutorialRun();
+    showLesson(index);
+  }
+
+  function skip(): void {
+    host.skipTutorial();
+  }
+
+  function advanceOnEvent(name: TutorialEventName): void {
+    const lesson = currentLesson();
+    if (lesson?.advance.kind === 'await' && lesson.advance.event === name) advance();
+  }
+
+  function start(): void {
+    host.beginTutorialRun();
+    showLesson(0);
+  }
+
+  function destroy(): void {
+    unsubscribe();
+    popup?.remove();
+    popup = null;
+    overlay?.remove();
+    overlay = null;
+    index = -1;
+  }
+
+  return {
+    start,
+    currentLesson,
+    wantsThreatOverlay,
+    continueLesson,
+    restartLesson,
+    advanceOnEvent,
+    destroy,
+  };
+}
