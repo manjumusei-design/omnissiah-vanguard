@@ -1690,8 +1690,10 @@ function afterAction(): void {
 function afterMove(): void {
   const vs = viewState();
   presenter.snapFacing(vs.player.facing);
+  const lessonBeforeMove = tutorialController?.currentLesson()?.id ?? null;
   emitTutorial('walk');
-  if (vs.enemies.some((enemy) => enemy.hp > 0 && isRear(vs.player.pos, enemy))) {
+  if (lessonBeforeMove === 'rear-arc'
+    && vs.enemies.some((enemy) => enemy.hp > 0 && isRear(vs.player.pos, enemy))) {
     emitTutorial('move-behind');
   }
   if (game.floor.board[vs.player.pos.y]?.[vs.player.pos.x] === 'console') touchConsole();
@@ -2045,6 +2047,7 @@ function enterSanctum(): void {
       : SANCTUM_HEAL_LABEL;
   sanctumReclaimButton.disabled = game.sanctumClaimed;
   const standing = unclearedCombatChambers();
+  sanctumDescendButton.textContent = descentLabel();
   sanctumDescendButton.disabled = standing > 0;
   sanctumDescendEarlyButton.hidden = standing !== 1;
   const titheShort = EARLY_DESCENT_PARTS - game.run.parts;
@@ -2197,6 +2200,14 @@ function applyReclaim(kind: UpgradeKind): void {
   refreshHud();
   persistSave();
   say(`${cardDef(cardId).name} ${kind === 'sanctify' ? 'sanctified' : 'tuned'}`);
+}
+
+function descentLabel(): string {
+  const target = resolveDescent(game.floorNumber);
+  if (target === 'sentinel') return 'DESCEND INTO THE SENTINEL ARENA';
+  if (target === 'commander') return 'DESCEND INTO THE COMMANDER ARENA';
+  if (target === 'congregation') return 'DESCEND INTO THE CONGREGATION';
+  return 'DESCEND';
 }
 
 function dispatchDescent(): void {
