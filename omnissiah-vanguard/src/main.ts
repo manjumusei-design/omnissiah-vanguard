@@ -166,7 +166,7 @@ import { castHint, castStageTargeting, castTargeting, isNoTargetCast, legalTarge
 import { MessageStack, sentenceCase } from './messages';
 import { tileKey } from './threat';
 import { RELICS, hasRelicHook } from './relics';
-import { drawFloorModifier, modifierById, stormRearms, FLOOR_MODIFIERS } from './modifiers';
+import { drawFloorModifier, modifierById, stormRearms } from './modifiers';
 import { ACTS, actOf, biomeFor, modifierNoneOdds, resolveDescent } from './floorFlow';
 import { genetorGreeting } from './genetor';
 import {
@@ -485,10 +485,6 @@ const colorblindBox = requireElement<HTMLInputElement>('options-colorblind');
 const codexToggle = requireElement<HTMLButtonElement>('codex-toggle');
 const codexPanel = requireElement<HTMLElement>('codex');
 const codexClose = requireElement<HTMLButtonElement>('codex-close');
-const modifierPanel = requireElement<HTMLElement>('modifier-panel');
-const modifierBody = requireElement<HTMLElement>('modifier-body');
-const modifierInfo = requireElement<HTMLButtonElement>('modifier-info');
-const modifierCLose = requireElement<HTMLButtonElement>('modifier-close');
 const codexIndex = requireElement<HTMLElement>('codex-index');
 const codexDetail = requireElement<HTMLElement>('codex-detail');
 const newGameOverlay = requireElement<HTMLElement>('new-game');
@@ -508,10 +504,6 @@ crusadeDecline.textContent = CRUSADE_DECLINE_LABEL;
 const beginTrainingButton = requireElement<HTMLButtonElement>('begin-training');
 const directDeploymentButton = requireElement<HTMLButtonElement>('direct-deployment');
 const newGameDeclineButton = requireElement<HTMLButtonElement>('new-game-decline');
-const titleExtras = requireElement<HTMLElement>('title-extras');
-const titleCodexButton = requireElement<HTMLButtonElement>('title-codex');
-const titleHistoryButton = requireElement<HTMLButtonElement>('title-history');
-const titleOptionsButton = requireElement<HTMLButtonElement>('title-options');
 const newGameActions = requireElement<HTMLElement>('new-game-actions');
 const replayTutorialButton = requireElement<HTMLButtonElement>('options-replay-tutorial');
 const tutorialConfirmPanel = requireElement<HTMLElement>('tutorial-confirm');
@@ -719,21 +711,18 @@ function hideMenuOverlays(): void {
   startOverlay.classList.add('hidden');
   newGameOverlay.classList.add('hidden');
   charterOverlay.classList.add('hidden');
-  modifierPanel.classList.add('hidden');
   refreshCharterChrome();
 }
 
 function refreshCharterChrome(): void {
-  const charterUp = !charterOverlay.classList.contains('hidden');
-  const gateUp = charterUp || !startOverlay.classList.contains('hidden');
-  const menuUp = gateUp || !newGameOverlay.classList.contains('hidden');
-  railEast.classList.toggle('hidden', menuUp);
-  topUnit.classList.toggle('hidden', menuUp);
-  handBar.classList.toggle('hidden', menuUp);
-  railLeft.inert = menuUp;
-  railEast.inert = menuUp;
-  newGameOverlay.inert = gateUp;
-  titleExtras.inert = charterUp;
+  const charterUp = !charterOverlay.classList.contains('hidden')
+    || !startOverlay.classList.contains('hidden');
+  railEast.classList.toggle('hidden', charterUp);
+  topUnit.classList.toggle('hidden', charterUp);
+  handBar.classList.toggle('hidden', charterUp);
+  railLeft.inert = charterUp;
+  railEast.inert = charterUp;
+  newGameOverlay.inert = charterUp;
 }
 
 function armAudio(): void {
@@ -1052,7 +1041,6 @@ function showCharter(title: string, body: string): void {
   if (charterAcknowledged) return;
   if (pendingResume !== null) return;
   if (!startOverlay.classList.contains('hidden')) return;
-  if (!newGameOverlay.classList.contains('hidden')) return;
   if (game.mode === 'combat' || game.activeFight !== null) return;
   charterTitle.textContent = title;
   charterBody.textContent = body;
@@ -3848,12 +3836,7 @@ window.addEventListener('keydown', (e) => {
   presenter.skipPan();
   const codexOpen = !codexPanel.classList.contains('hidden');
   const historyOpen = !historyPanel.classList.contains('hidden');
-  const modifierOpen = !modifierPanel.classList.contains('hidden');
   if (e.key === 'Escape') {
-    if (modifiersOpen) {
-      closeModifierPanel();
-      return;
-    }
     if (historyOpen) {
       closeHistory();
       return;
@@ -3961,7 +3944,6 @@ function openNewGamePrompt(): boolean {
     newGameTrainingNote.classList.toggle('hidden', !consumeTutorialPending(localStorage));
   }
   newGameOverlay.classList.remove('hidden');
-  refreshCharterChrome();
   return true;
 }
 
@@ -3995,7 +3977,6 @@ function armBoardCloseGrace(): void {
 beginTrainingButton.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
   newGameOverlay.classList.add('hidden');
-  refreshCharterChrome();
   runAdopted = true;
   startTutorial();
 });
@@ -4010,13 +3991,10 @@ directDeploymentButton.addEventListener('click', (e) => {
     closeCrusadeOffer();
   }
   persistSnapshot();
-  showCharter(CHARTER_TITLE, CHARTER_BODY);
-  newGameOverlay.classList.toggle('hidden', charterOverlay.classList.contains('hidden'));
 });
 
 function declineNewGame(): void {
   newGameOverlay.classList.add('hidden');
-  refreshCharterChrome();
   persistSave();
 }
 
@@ -4028,7 +4006,6 @@ newGameDeclineButton.addEventListener('click', (e) => {
 function acknowledgeCharter(): void {
   charterAcknowledged = true;
   charterOverlay.classList.add('hidden');
-  newGameOverlay.classList.add('hidden');
   if (crusadeOfferPending) showCrusadeOffer();
   else refreshCharterChrome();
 }
@@ -4081,7 +4058,7 @@ restartButton.addEventListener('click', () => {
 
 function disarmAbandon(): void {
   abandonArmed = false;
-  abandonButton.textContent = 'NEW EXPEDITION';
+  abandonButton.textContent = 'ABANDON';
   abandonButton.classList.remove('armed');
 }
 
@@ -4103,7 +4080,7 @@ abandonButton.addEventListener('click', () => {
   }
   if (!abandonArmed) {
     abandonArmed = true;
-    abandonButton.textContent = 'NEW EXPEDITION - CLICK AGAIN TO BURY THE SLEEPING RUN';
+    abandonButton.textContent = 'ABANDON - CLICK AGAIN TO BURY THE RUN';
     abandonButton.classList.add('armed');
     return;
   }
@@ -4114,17 +4091,12 @@ abandonButton.addEventListener('click', () => {
   openNewGamePrompt();
 });
 
-function openOptions(): void {
+optionsToggle.addEventListener('click', () => {
   refreshOptionsControls();
   hideTip();
   optionsPanel.classList.remove('hidden');
   audio.play('optionsOpen');
-}
-
-optionsToggle.addEventListener('click', openOptions);
-titleCodexButton.addEventListener('click', openCodex);
-titleHistoryButton.addEventListener('click', openHistory);
-titleOptionsButton.addEventListener('click', openOptions);
+});
 
 optionsClose.addEventListener('click', () => {
   optionsPanel.classList.add('hidden');
@@ -4233,39 +4205,6 @@ function selectCodexEntry(id: string): void {
   renderCodex();
 }
 
-function appendModifierSection(title: string, lines: readonly string[]): void {
-  const heading = document.createElement('p');
-  heading.className = 'modifier-section-title';
-  heading.textContent = title;
-  modifierBody.appendChild(heading);
-  for (const line of lines) {
-    const entry = document.createElement('p');
-    entry.className = 'modifier-section-line';
-    entry.textContent = line;
-    modifierBody.appendChild(entry);
-  }
-}
-
-function openModifierPanel(): void {
-  if (blockingOverlayId() != null || presenter.busy) return;
-  modifierBody.textContent = '';
-  const modifier = game.run.floorModifier === null ? null : FLOOR_MODIFIERS[game.run.floorModifier];
-  appendModifierSection(`FLOOR ${game.floorNumber} - ${modifier?.name ?? 'NO MODIFIER'}`, [
-    modifier?.codexLine ?? 'This floor carries no modifier.',
-  ]);
-  const crusade = game.run.crusade === null ? null : CRUSADES[game.run.crusade];
-  appendModifierSection(
-    crusade === null ? 'NO CRUSADE SWORN' : `SWORN CRUSADE - ${crusade.name}`,
-    crusade === null ? ['No crusade is sworn on this run.'] : [...crusade.drawback, ...crusade.payoff],
-  );
-  hideTip();
-  modifierPanel.classList.remove('hidden');
-}
-
-function closeModifierPanel(): void {
-  modifierPanel.classList.add('hidden');
-}
-
 function openCodex(): void {
   if (codexSelected === null) {
     const unlockedMap = codexUnlockedNow();
@@ -4342,19 +4281,6 @@ hudCollapse.addEventListener('click', () => {
 });
 
 codexClose.addEventListener('click', closeCodex);
-
-modifierInfo.addEventListener('click', () => {
-  if (modifierPanel.classList.contains('hidden')) openModifierPanel();
-  else closeModifierPanel();
-});
-modifierCLose.addEventListener('click', closeModifierPanel);
-
-document.addEventListener('pointerdown', (ev) => {
-  if (modifierPanel.classList.contains('hidden')) return;
-  const target = ev.target as Node | null;
-  if (target && (modifierPanel.contains(target) || modifierInfo.contains(target))) return;
-  closeModifierPanel();
-});
 
 const HISTORY_MONTHS = [
   'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
@@ -4892,7 +4818,6 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
     appendRunLog('Save version does not match. A new run begins.');
     say('THE SAVE VERSION DOES NOT MATCH - A NEW RUN BEGINS');
   }
-  charterOverlay.classList.add('hidden');
   openNewGamePrompt();
 }
 
@@ -5359,7 +5284,6 @@ function blockingOverlayId(): string | null {
   if (tutorialController !== null) return 'tutorial-overlay';
   if (!overlay.classList.contains('hidden')) return 'overlay';
   if (!historyPanel.classList.contains('hidden')) return 'history';
-  if (!modifierPanel.classList.contains('hidden')) return 'modifier-panel';
   if (!codexPanel.classList.contains('hidden')) return 'codex';
   if (!optionsPanel.classList.contains('hidden')) return 'options';
   if (!deckViewerPanel.classList.contains('hidden')) return 'deck-viewer';
