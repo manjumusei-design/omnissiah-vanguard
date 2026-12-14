@@ -1,5 +1,6 @@
 import { isBlocked, makeDemoBoard, type TileKind } from './board';
 import { AudioEngine, CUE_IDS, castCueForCard, type CueId } from './audio';
+import { loadArtImage, type ArtImage } from './assets';
 import {
   BOSS_VARIANT_NAMES,
   COMMANDER_BONUS_PARTS,
@@ -488,8 +489,10 @@ const reducedMotionBox = requireElement<HTMLInputElement>('options-reduced-motio
 const colorblindBox = requireElement<HTMLInputElement>('options-colorblind');
 const codexToggle = requireElement<HTMLButtonElement>('codex-toggle');
 const codexPanel = requireElement<HTMLElement>('codex');
+const codexBox = requireElement<HTMLElement>('codex-box');
 const codexClose = requireElement<HTMLButtonElement>('codex-close');
 const modifierPanel = requireElement<HTMLElement>('modifier-panel');
+const modifierBox = requireElement<HTMLElement>('modifier-box');
 const modifierBody = requireElement<HTMLElement>('modifier-body');
 const modifierInfo = requireElement<HTMLButtonElement>('modifier-info');
 const modifierClose = requireElement<HTMLButtonElement>('modifier-close');
@@ -1381,8 +1384,10 @@ const tutorialHost: TutorialHost = {
   setTaskLine: (task) => {
     messages.setTask(task ?? '');
   },
-  onLessonShown: (lesson) => {
+  onLessonEntered: (lesson) => {
     if (lesson.id === 'the-kill') softenTrainingWarrior();
+  },
+  onLessonShown: (lesson) => {
     if (lesson.id !== 'reward') return;
     game.mode = 'reward';
     refreshHud();
@@ -2607,6 +2612,8 @@ function applyShrine(kind: UpgradeKind): void {
 }
 
 function closeShrine(): void {
+  messages.setAmbient('');
+  messages.clearNotice();
   if (!shrinePanel.classList.contains('hidden')) armBoardCloseGrace();
   shrinePanel.classList.add('hidden');
   shrineKey = null;
@@ -4026,6 +4033,9 @@ function openNewGamePrompt(): boolean {
   if (loadHistory(localStorage).length > 0) {
     newGameActions.insertBefore(directDeploymentButton, beginTrainingButton);
   }
+  newGameDeclineButton.textContent = game.mode === 'won' || game.mode === 'lost'
+    ? 'BACK TO THE SUMMARY'
+    : 'DECLINE';
   if (newGameOverlay.classList.contains('hidden')) {
     newGameTrainingNote.classList.toggle('hidden', !consumeTutorialPending(localStorage));
   }
@@ -4384,7 +4394,7 @@ codexTabTerrain.addEventListener('click', () => setCodexMode('terrain'));
 document.addEventListener('pointerdown', (ev) => {
   if (codexPanel.classList.contains('hidden')) return;
   const target = ev.target as Node | null;
-  if (target && (codexPanel.contains(target) || codexToggle.contains(target))) return;
+  if (target && (codexBox.contains(target) || codexToggle.contains(target))) return;
   closeCodex();
 });
 
@@ -4414,7 +4424,7 @@ modifierClose.addEventListener('click', closeModifierPanel);
 document.addEventListener('pointerdown', (ev) => {
   if (modifierPanel.classList.contains('hidden')) return;
   const target = ev.target as Node | null;
-  if (target && (modifierPanel.contains(target) || modifierInfo.contains(target))) return;
+  if (target && (modifierBox.contains(target) || modifierInfo.contains(target))) return;
   closeModifierPanel();
 });
 
@@ -4928,7 +4938,15 @@ function watchDevicePixelRatio(onChange: () => void): void {
   }, { once: true });
 }
 watchDevicePixelRatio(resize);
-await Promise.all([loadRig(), loadEnemyArt(), loadTurretArt(), loadBoardTextures()]);
+await Promise.all([
+  loadRig(),
+  loadEnemyArt(),
+  loadTurretArt(),
+  loadBoardTextures(),
+  loadArtImage('/art/processed/icon-telegraph-ward.png').then((image) => {
+    telegraphIcon = image;
+  }),
+]);
 loadPriest3DFrames().catch(() => {});
 applyOptions();
 const saveOutcome = readSaveOutcome(localStorage);
@@ -5280,6 +5298,7 @@ function frameStage(dt: number, now: number): void {
     intent: intentView(),
     telegraph: game.mode === 'combat' ? vs.pendingTelegraph : null,
     echoTelegraph: game.mode === 'combat' ? echoTelegraphTiles(vs) : [],
+    telegraphIcon,
     chargeTiles: chargeTargetTiles(vs),
     pendingPath: pending?.kind === 'move' ? pending.path : null,
     floaters: [...fx.floaters, ...chargeFloaters],

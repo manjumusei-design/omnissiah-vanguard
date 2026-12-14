@@ -204,6 +204,7 @@ export interface Scene {
   targetEnemies: Set<string>;
   intent: IntentView | null;
   telegraph: Telegraph | null;
+  telegraphIcon: ArtImage | null;
   echoTelegraph: string[];
   chargeTiles: Set<string>;
   pendingPath: GridPos[] | null;
@@ -954,6 +955,7 @@ function drawTutorialGlow(ctx: CanvasRenderingContext2D, scene: Scene, camera: C
 function drawTelegraph(
   ctx: CanvasRenderingContext2D,
   telegraph: Telegraph,
+  icon: ArtImage | null,
   board: TileKind[][],
   camera: Camera,
   now: number,
@@ -988,6 +990,11 @@ function drawTelegraph(
     ctx.strokeStyle = DEEP_RED;
     ctx.lineWidth = 2;
     ctx.stroke();
+    if (icon !== null) {
+      const markSize = TILE_W * 0.42;
+      ctx.globalAlpha = 0.92;
+      ctx.drawImage(icon, cx - markSize / 2, cy - markSize / 2, markSize, markSize);
+    }
   }
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
@@ -1451,7 +1458,7 @@ function drawUnitLabels(
       textWidth,
       specs,
       chipWidth,
-      rect.top + dy,
+      Math.max(rect.top + dy, metrics.pillLineHeight),
       metrics,
     );
   }
@@ -1777,10 +1784,19 @@ export function drawScene(
     drawThreatRegion(ctx, scene, camera, seen);
   }
   if (scene.telegraph) {
-    drawTelegraph(ctx, scene.telegraph, scene.board, camera, scene.now, seen, scene.colorblind);
+    drawTelegraph(
+      ctx,
+      scene.telegraph,
+      scene.telegraphIcon,
+      scene.board,
+      camera,
+      scene.now,
+      seen,
+      scene.colorblind,
+    );
   }
   if (scene.echoTelegraph.length > 0) {
-    drawTelegraph(ctx, { tiles: scene.echoTelegraph, pattern: 'echo' }, scene.board, camera, scene.now, seen, scene.colorblind);
+    drawTelegraph(ctx, { tiles: scene.echoTelegraph, pattern: 'echo' }, scene.telegraphIcon, scene.board, camera, scene.now, seen, scene.colorblind);
   }
   if (scene.chargeTiles.size > 0) {
     drawCharges(ctx, scene.chargeTiles, scene.board, camera, scene.now, seen);

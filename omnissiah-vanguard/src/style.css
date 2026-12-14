@@ -1118,7 +1118,10 @@ body.no-motion .preview-card .art .seal {
   
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brass) transparent;
   user-select: none;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
 }
 
 .card .blurb::-webkit-scrollbar {
