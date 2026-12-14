@@ -823,7 +823,9 @@ function persistSave(): void {
 window.addEventListener('beforeunload', () => persistSave());
 
 function renderMessage(): void {
-  const text = rewardPanel.classList.contains('hidden') ? messages.current() : '';
+  const text = rewardPanel.classList.contains('hidden')
+    ? messages.current()
+    : messages.currentTask();
   if (text !== lastMessage) {
     lastMessage = text;
     setMessage(text);
@@ -1377,8 +1379,7 @@ const tutorialHost: TutorialHost = {
   },
   skipTutorial: skipTutorial,
   setTaskLine: (task) => {
-    if (task === null) messages.clearNotice();
-    else messages.setBase(task);
+    messages.setTask(task ?? '');
   },
   onLessonShown: (lesson) => {
     if (lesson.id === 'the-kill') softenTrainingWarrior();
@@ -3983,6 +3984,7 @@ function escapeBlockingOverlay(): boolean {
     const lesson = tutorialController.currentLesson();
     if (lesson !== null) {
       if (lesson.advance.kind === 'continue') tutorialController.continueLesson();
+      else cancelPending();
       return true;
     }
   }

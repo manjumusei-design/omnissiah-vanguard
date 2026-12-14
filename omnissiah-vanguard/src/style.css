@@ -2158,6 +2158,14 @@ body.no-motion .preview-card .art .seal {
 
 #shrine-deck-list {
   max-height: 30vh;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#shrine-purge-list,
+#shrine-preview,
+#shrine-pick-actions {
+  flex: 0 0 auto;
 }
 
 #shrine-purge-title {
@@ -2817,6 +2825,7 @@ body.no-motion .preview-card .art .seal {
   content: "";
   display: block;
   width: 320px;
+  height: 2px;
   margin: 8px auto 0;
   background: linear-gradient(90deg, transparent, var(--brass), transparent);
 }
@@ -2833,7 +2842,6 @@ body:has(#new-game:not(.hidden)) #charter {
   align-items: flex-end;
   padding-bottom: 36px;
 }
-
 
 #start-overlay-box,
 #new-game-box,
@@ -2909,9 +2917,9 @@ body:has(#new-game:not(.hidden)) #charter-accept:hover {
 #tutorial-overlay {
   position: fixed;
   inset: 0;
-  z-index: 13;
+  z-index: 21;
   display: flex;
-
+  
   align-items: flex-end;
   justify-content: center;
   padding-bottom: calc(312px * var(--ui-scale));
@@ -2920,7 +2928,7 @@ body:has(#new-game:not(.hidden)) #charter-accept:hover {
 }
 
 .tutorial-popup {
-  pointer-events: auto;
+  pointer-events: none;
   position: relative;
   background: var(--void-dark);
   border: 2px solid var(--brass);
@@ -2932,6 +2940,10 @@ body:has(#new-game:not(.hidden)) #charter-accept:hover {
   text-align: center;
   zoom: var(--ui-scale);
   transition: opacity 0.2s ease-out;
+}
+
+.tutorial-popup button {
+  pointer-events: auto;
 }
 
 .tutorial-popup-title {
@@ -2961,6 +2973,10 @@ body:has(#new-game:not(.hidden)) #charter-accept:hover {
   padding: 6px 22px;
   cursor: pointer;
   margin-top: 4px;
+}
+
+.tutorial-popup-top {
+  margin-bottom: auto;
 }
 
 .tutorial-popup-continue:hover {

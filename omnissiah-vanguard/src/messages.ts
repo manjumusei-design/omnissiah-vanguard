@@ -4,16 +4,26 @@ export class MessageStack {
   private notice = '';
   private ambient = '';
   private hint = '';
+  private task = '';
   private phase: string | null = null;
   private override: { text: string; remaining: number } | null = null;
 
 current(): string {
     if (this.override) return this.override.text;
     if (this.phase !== null) return this.phase;
+    if (this.task != '') return this.task;
     if (this.notice !== '') return this.notice;
     return this.ambient !== '' ? this.ambient : this.hint;
   }
 
+  currentTask(): string {
+    return this.task;
+  }
+
+  setTask(text: string): void {
+    this.task = text;
+  }
+  
   setPhase(text: string | null): void {
     this.phase = text;
   }

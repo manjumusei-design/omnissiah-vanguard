@@ -310,7 +310,7 @@ export function createTutorialController(host: TutorialHost): {
     const overlayElement = ensureOverlay();
     popup?.remove();
     popup = document.createElement('div');
-    popup.className = 'tutorial-popup';
+    popup.className = lesson.id === 'reward' ? 'tutorial-popup tutorial-popup-top' : 'tutorial-popup';
     const title = document.createElement('h2');
     title.className = 'tutorial-popup-title';
     title.textContent = lesson.title;
