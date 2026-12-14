@@ -113,6 +113,12 @@ type Seg =
   | { kind: 'pause'; timer: number; duration: number }
   | { kind: 'pan'; delta: ScreenPos; timer: number; duration: number };
 
+  export function surveyLabel(fighter: Fighter | null | undefined, typeId: EnemyTypeId): string {
+    const name = fighter ? fighterName(fighter) : ENEMY_TYPES[typeId].name;
+    if (!fighter) return name;
+  return `${name} ${fighter.hp}/${enemyMaxHp(typeId, fighter.elite === true)}`;
+}
+
 function maxHpOf(state: CombatState, fighter: Fighter): number {
   if (fighter.id === 'player') return playerMaxHp(state);
   if (fighter.reprise === true) return sentinelMaxHp(fighter);
@@ -465,7 +471,7 @@ export class Presenter {
         moving: anim.moving,
         hpRatio: anim.hpRatio,
         label: scanned && anim.typeId !== 'techpriest'
-          ? (fighter ? fighterName(fighter) : ENEMY_TYPES[anim.typeId as EnemyTypeId].name)
+          ? surveyLabel(fighter, anim.typeId as EnemyTypeId)
           : null,
         showHpBar: anim.typeId !== 'techpriest',
         elite: anim.elite,

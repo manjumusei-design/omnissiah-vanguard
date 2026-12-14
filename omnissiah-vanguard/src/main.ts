@@ -737,7 +737,7 @@ function refreshCharterChrome(): void {
 
 function armAudio(): void {
   if (!audio.arm()) return;
-  if (messages.isFlashing()) return;
+  if (messages.isFlashing() || messages.current() !== '') return;
   messages.setBase('SOUND ARMED');
 }
 

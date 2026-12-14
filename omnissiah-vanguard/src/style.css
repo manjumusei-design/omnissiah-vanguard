@@ -408,6 +408,7 @@ body.combat #rail-east #floor-chip {
   
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
   scrollbar-color: rgba(74, 53, 32, 0.45) transparent;
 }
 
@@ -601,7 +602,7 @@ body.combat #rail-east #floor-chip {
 
 #energy .pip {
   width: 12px;
-  height: 12px;
+  height: 12px; 
   border-radius: 50%;
   background: var(--signal-green);
   border: 1px solid var(--void-dark);
@@ -1915,7 +1916,7 @@ body.no-motion .preview-card .art .seal {
 
 #card-tip {
   position: fixed;
-  z-index: 20;
+  z-index: 2;
   max-width: 260px;
   background: var(--near-black);
   border: 1px solid var(--brass);
@@ -2772,6 +2773,7 @@ body.no-motion .preview-card .art .seal {
   letter-spacing: 2px;
   font-weight: bold;
   color: var(--brass);
+  text-wrap: balance;
 }
 
 #charter-body {
