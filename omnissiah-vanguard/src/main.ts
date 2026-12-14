@@ -1643,7 +1643,7 @@ function confirmPending(): void {
       return;
     }
   }
-  const prsced = card ? { ...card, cost: riteCost(vs, card) } : undefined;
+  const priced = card ? { ...card, cost: riteCost(vs, card) } : undefined;
   if (!canConfirm(action, vs.energy, priced)) {
     cancelPending();
     refuseConsumedAction('NOT ENOUGH ENERGY');
