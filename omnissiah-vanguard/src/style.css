@@ -2076,12 +2076,16 @@ body.no-motion .preview-card .art .seal {
 #sanctum-box,
 #shrine-box {
   position: relative;
+  display: flex;
+  flex-direction: column;
   background: var(--void-dark);
   border: 2px solid var(--brass);
   padding: 20px 28px;
   text-align: center;
   min-width: 340px;
   max-width: 90vw;
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
 }
 
 #sanctum-title,

@@ -450,6 +450,7 @@ const overlayText = requireElement<HTMLElement>('overlay-text');
 const overlaySummary = requireElement<HTMLElement>('overlay-summary');
 const restartButton = requireElement<HTMLButtonElement>('restart');
 const historyToggle = requireElement<HTMLButtonElement>('history-toggle');
+const optionsArchiveButton = requireElement<HTMLButtonElement>('options-archive');
 const historyPanel = requireElement<HTMLElement>('history');
 const historyRows = requireElement<HTMLElement>('history-rows');
 const historyClose = requireElement<HTMLButtonElement>('history-close');
@@ -1111,6 +1112,7 @@ function acceptCrusadeOffer(): void {
 function declineCrusadeOffer(): void {
   game.crusadeDeclined = true;
   closeCrusadeOffer();
+  say('THE CRUSADE OFFER IS WITHDRAWN - IT WILL NOT RETURN');
   persistSnapshot();
 }
 
@@ -1641,7 +1643,7 @@ function confirmPending(): void {
       return;
     }
   }
-  const priced = card ? { ...card, cost: riteCost(vs, card) } : undefined;
+  const prsced = card ? { ...card, cost: riteCost(vs, card) } : undefined;
   if (!canConfirm(action, vs.energy, priced)) {
     cancelPending();
     refuseConsumedAction('NOT ENOUGH ENERGY');
@@ -4468,6 +4470,7 @@ function closeHistory(): void {
 }
 
 historyToggle.addEventListener('click', openHistory);
+optionsArchiveButton.addEventListener('click', openHistory);
 historyClose.addEventListener('click', closeHistory);
 
 const partsHud = document.createElement('span');

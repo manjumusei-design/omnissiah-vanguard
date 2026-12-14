@@ -86,15 +86,6 @@ export const TUTORIAL_LESSONS: TutorialLesson[] = [
     advance: { kind: 'await', event: 'move-behind' },
   },
   {
-    id: 'console',
-    title: 'THE CONSOLE',
-    body: [
-      'Step on the console. It gives 2 parts and scans the next fight, so you can read what the enemy plans such as moving or attacking.',
-    ],
-    task: 'STEP ON THE CONSOLE TILE',
-    advance: { kind: 'await', event: 'console-step' },
-  },
-  {
     id: 'threat-end-turn',
     title: 'THE ENEMY TURN',
     body: [
@@ -102,6 +93,15 @@ export const TUTORIAL_LESSONS: TutorialLesson[] = [
     ],
     task: 'PRESS END TURN',
     advance: { kind: 'await', event: 'end-turn' },
+  },
+  {
+    id: 'console',
+    title: 'THE CONSOLE',
+    body: [
+      'Step on the console. It gives 2 parts and scans the next fight, so you can read what the enemy plans such as moving or attacking.',
+    ],
+    task: 'STEP ON THE CONSOLE TILE',
+    advance: { kind: 'await', event: 'console-step' },
   },
   {
     id: 'the-kill',
@@ -200,7 +200,7 @@ export const TUTORIAL_FLOOR: string[] = [
 export const TUTORIAL_WARRIOR_FACING: TutorialFacing = 'east';
 
 export interface TutorialFloorParse {
-  tiles: string [][];
+  tiles: string[][];
   width: number;
   height: number;
   priestStart: { x: number; y: number };
@@ -250,7 +250,7 @@ export function tutorialRooms(): TutorialRooms {
   };
 }
 
-export interface TutorialGlowState{
+export interface TutorialGlowState {
   lessonId: string | null;
   cardStaged: boolean;
   stagedTargets: readonly GridPos[];
