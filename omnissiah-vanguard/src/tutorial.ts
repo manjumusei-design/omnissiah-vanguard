@@ -15,6 +15,7 @@ export interface TutorialHost {
   setTaskLine(task: string | null): void;
   onEvent(handler: (name: TutorialEventName) => void): () => void;
   onLessonChanged?(): void;
+  onLessonEntered?(lesson: TutorialLesson): void;
   onLessonShown?(lesson: TutorialLesson): void;
 }
 
@@ -23,6 +24,7 @@ export interface TutorialLesson {
   title: string;
   body: string[];
   task: string | null;
+  enterOn?: TutorialEventName;
   advance: { kind: 'continue' } | { kind: 'await'; event: TutorialEventName };
 }
 
@@ -111,7 +113,8 @@ export const TUTORIAL_LESSONS: TutorialLesson[] = [
       'Your run begins after the stairs.',
     ],
     task: null,
-    advance: { kind: 'await', event: 'kill' },
+    enterOn: 'kill',
+    advance: { kind: 'continue' },
   },
   {
     id: 'reward',
@@ -280,6 +283,7 @@ export function createTutorialController(host: TutorialHost): {
   let overlay: HTMLElement | null = null;
   let popup: HTMLElement | null = null;
   let index = -1;
+  let awaitingEntry = false;
   const unsubscribe = host.onEvent(advanceOnEvent);
 
   function currentLesson(): TutorialLesson | null {
@@ -349,15 +353,27 @@ export function createTutorialController(host: TutorialHost): {
       host.finishTutorial();
       return;
     }
+    const lesson = TUTORIAL_LESSONS[next]!;
+    if (lesson.enterOn !== undefined) {
+      index = next;
+      awaitingEntry = true;
+      popup?.remove();
+      popup = null;
+      host.setTaskLine(null);
+      host.onLessonEntered?.(lesson);
+      return;
+    }
     showLesson(next);
   }
 
   function continueLesson(): void {
+    if (awaitingEntry) return;
     if (currentLesson()?.advance.kind === 'continue') advance();
   }
 
   function restartLesson(): void {
     host.beginTutorialRun();
+    awaitingEntry = false;
     showLesson(index);
   }
 
@@ -367,7 +383,14 @@ export function createTutorialController(host: TutorialHost): {
 
   function advanceOnEvent(name: TutorialEventName): void {
     const lesson = currentLesson();
-    if (lesson?.advance.kind === 'await' && lesson.advance.event === name) advance();
+    if (lesson === null) return;
+    if (awaitingEntry) {
+      if (lesson.enterOn !== name) return;
+      awaitingEntry = false;
+      showLesson(index);
+      return;
+    }
+    if (lesson.advance.kind === 'await' && lesson.advance.event === name) advance();
   }
 
   function start(): void {
@@ -382,6 +405,7 @@ export function createTutorialController(host: TutorialHost): {
     overlay?.remove();
     overlay = null;
     index = -1;
+    awaitingEntry = false;
   }
 
   return {
