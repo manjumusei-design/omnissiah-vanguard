@@ -1407,6 +1407,7 @@ function skipTutorial(): void {
   if (controller === null) return;
   controller.destroy();
   tutorialController = null;
+  messages.setTask('');
   clearTutorialPending(localStorage);
   newRun();
   persistSave();
