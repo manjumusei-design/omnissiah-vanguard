@@ -594,6 +594,7 @@ let threat = new Map<string, number>();
 let showThreat: boolean | null = null;
 let floorTints: TileTint[] = [];
 let floorDecals: Map<string, DecalKind> = new Map();
+let telegraphIcon: ArtImage | null = null;
 let tileLayerVersion = 0;
 function invalidateTileLayer(): void {
   tileLayerVersion++;
@@ -1469,7 +1470,7 @@ function refreshHud(): void {
   audio.cueLowIntegrity(vs.player.hp / playerMaxHp(vs));
   setPriestStatus(statusPipViews(vs.player.statuses));
   setRelics(game.run.relics);
-  setFloorChip(game.floorNumber, game.run.floorModifier);
+  setFloorChip(game.floorNumber, game.run.floorModifier, arenaName());
   refreshPartsHud();
   setHandDeckLabel(game.run.deck.length, DECK_CAP);
   const combat = game.mode === 'combat';
@@ -1993,6 +1994,8 @@ function loseRun(): void {
 function closeFight(): void {
   fightFrameMinFootY = null;
   if (!rewardPanel.classList.contains('hidden')) armBoardCloseGrace();
+  const endedFight = game.activeFight;
+  if (endedFight !== null) game.playerGrid = { ...endedFight.player.pos };
   game.activeFight = null;
   demoFight = false;
   enemyPhasePlaying = false;
@@ -2048,7 +2051,9 @@ function enterSanctum(): void {
   reclaimCard = null;
   sanctumActions.classList.remove('hidden');
   sanctumPicker.classList.add('hidden');
-  sanctumHealButton.disabled = game.sanctumHealed || sanctumHealBlocked(game.run.crusade);
+  sanctumHealButton.disabled = game.sanctumHealed
+    || sanctumHealBlocked(game.run.crusade)
+    || game.playerHp >= playerMaxHp(viewState());
   sanctumHealButton.textContent = sanctumHealBlocked(game.run.crusade)
     ? SANCTUM_HEAL_WITHHELD_LABEL
     : game.sanctumHealed
@@ -2209,6 +2214,15 @@ function applyReclaim(kind: UpgradeKind): void {
   refreshHud();
   persistSave();
   say(`${cardDef(cardId).name} ${kind === 'sanctify' ? 'sanctified' : 'tuned'}`);
+}
+
+function arenaName(): string | null {
+  if (game.floor.rooms.length !== 1) return null;
+  const room = game.floor.rooms[0]!;
+  if (room.commander === true) return 'COMMANDER ARENA';
+  if (room.congregation === true) return 'THE CONGREGATION';
+  if (room.boss === true) return 'SENTINEL ARENA';
+  return null;
 }
 
 function descentLabel(): string {
@@ -2810,6 +2824,7 @@ function frameFightPack(fight: CombatState): void {
 
 function beginRoomFight(room: Room, entry: GridPos, present: ChamberPresentation = resetPresenterToFight): void {
   if (room.cleared === true) return;
+  showThreat = null;
   if (room.boss === true) {
     beginBossFight(room, entry, present);
     return;
@@ -2980,6 +2995,7 @@ function lockChamber(
   demoFight = false;
   game.doorsOpen = false;
   game.mode = 'combat';
+  showThreat = null;
   playerActionPlaying = false;
   selectedSlot = null;
   clearPending();
@@ -3942,6 +3958,7 @@ window.addEventListener('keydown', (e) => {
       if (menuGateClickRaced(null)) return;
       armMenuGate();
       tutorialConfirmPanel.classList.add('hidden');
+      optionsPanel.classList.remove('hidden');
       return;
     }
     if (!optionsPanel.classList.contains('hidden')) {
@@ -4133,6 +4150,7 @@ replayTutorialButton.addEventListener('click', () => {
   if (!tutorialConfirmPanel.classList.contains('hidden')) return;
   if (tutorialWouldDiscardRun()) {
     armMenuGate();
+    optionsPanel.classList.add('hidden');
     tutorialConfirmPanel.classList.remove('hidden');
     return;
   }
@@ -4152,6 +4170,7 @@ tutorialConfirmCancel.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
   armMenuGate();
   tutorialConfirmPanel.classList.add('hidden');
+  optionsPanel.classList.remove('hidden');
 });
 
 restartButton.addEventListener('click', () => {
@@ -5298,8 +5317,8 @@ function frameStage(dt: number, now: number): void {
     targetEnemies: unionSet(targets.enemies, legal.enemies),
     intent: intentView(),
     telegraph: game.mode === 'combat' ? vs.pendingTelegraph : null,
-    echoTelegraph: game.mode === 'combat' ? echoTelegraphTiles(vs) : [],
     telegraphIcon,
+    echoTelegraph: game.mode === 'combat' ? echoTelegraphTiles(vs) : [],
     chargeTiles: chargeTargetTiles(vs),
     pendingPath: pending?.kind === 'move' ? pending.path : null,
     floaters: [...fx.floaters, ...chargeFloaters],
