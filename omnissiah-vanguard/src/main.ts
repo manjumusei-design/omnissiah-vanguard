@@ -719,6 +719,19 @@ function refreshTileStatusLine(grid: GridPos): void {
   messages.setIdleHint(hint);
 }
 
+function refreshEndChrome(): void {
+  const ended = !overlay.classList.contains('hidden');
+  document.body.classList.toggle('ended', ended);
+  if (ended) {
+    railLeft.inert = true;
+    railEast.inert = true;
+    handBar.inert = true;
+    return;
+  }
+  handBar.inert = false;
+  refreshCharterChrome();
+}
+
 function hideMenuOverlays(): void {
   startOverlay.classList.add('hidden');
   newGameOverlay.classList.add('hidden');
@@ -1495,6 +1508,7 @@ function refreshHud(): void {
   applyPendingGate();
   refreshThreatButton();
   refreshCombatChrome();
+  refreshEndChrome();
 }
 
 function armedSelfCastReady(): boolean {
