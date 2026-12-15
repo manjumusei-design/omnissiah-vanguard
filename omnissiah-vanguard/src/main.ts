@@ -2267,7 +2267,9 @@ function dispatchDescent(): void {
 }
 
 function sealedDescentLine(): string {
-  return `THE DESCENT IS SEALED - ${unclearedCombatChambers()} CHAMBERS STILL STAND`;
+  const standing = unclearedCombatChambers();
+  const tail = standing === 1 ? 'CHAMBER STILL STANDS' : 'CHAMBERS STILL STAND';
+  return `THE DESCENT IS SEALED - ${standing} ${tail}`;
 }
 
 function sanctumDescend(): void {
@@ -3518,6 +3520,7 @@ function canStageMove(g: GridPos): boolean {
 
 function handleBoardPress(e: PointerEvent) {
   if (performance.now() < boardCloseGraceUntil) return;
+  if (menuCloseLeak(e.clientX, e.clientY)) return;
   presenter.skipPan();
   const rect = canvas.getBoundingClientRect();
   const g = toGrid(boardPoint(e.clientX - rect.left, e.clientY - rect.top));
@@ -4110,6 +4113,18 @@ function armMenuGate(): void {
   menuGateArmedAt = performance.now();
 }
 
+let menuClosePress: { x: number; y: number; at: number } | null = null;
+
+function armMenuClosePress(at: { x: number; y: number } | null): void {
+  menuClosePress = at === null ? null : { x: at.x, y: at.y, at: performance.now() };
+}
+
+function menuCloseLeak(x: number, y: number): boolean {
+  if (menuClosePress === null) return false;
+  if (performance.now() - menuClosePress.at > PANEL_INPUT_GRACE_MS) return false;
+  return Math.hypot(x - menuClosePress.x, y - menuClosePress.y) <= 12;
+}
+
 function armBoardCloseGrace(): void {
   boardCloseGraceUntil = performance.now() + PANEL_INPUT_GRACE_MS;
 }
@@ -4136,20 +4151,22 @@ directDeploymentButton.addEventListener('click', (e) => {
   newGameOverlay.classList.toggle('hidden', charterOverlay.classList.contains('hidden'));
 });
 
-function declineNewGame(): void {
+function declineNewGame(at: { x: number; y: number } | null = null): void {
   newGameOverlay.classList.add('hidden');
+  armMenuClosePress(at);
   refreshCharterChrome();
   persistSave();
 }
 
 newGameDeclineButton.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
-  declineNewGame();
+  declineNewGame({ x: e.clientX, y: e.clientY });
 });
 
-function acknowledgeCharter(): void {
+function acknowledgeCharter(at: { x: number; y: number } | null = null): void {
   charterAcknowledged = true;
   charterOverlay.classList.add('hidden');
+  armMenuClosePress(at);
   newGameOverlay.classList.add('hidden');
   if (crusadeOfferPending) showCrusadeOffer();
   else refreshCharterChrome();
@@ -4162,7 +4179,7 @@ charterAccept.addEventListener('click', (e) => {
     acceptCrusadeOffer();
     return;
   }
-  acknowledgeCharter();
+  acknowledgeCharter({ x: e.clientX, y: e.clientY });
 });
 
 crusadeDecline.addEventListener('click', (e) => {
@@ -4744,11 +4761,11 @@ requireElement('reward-box').insertBefore(genetorBox, requireElement('decline'))
 
 function offerName(offer: ShopOffer): string {
   switch (offer.kind) {
-    case 'relic': return RELICS[offer.relicId!]!.name;
+    case 'relic': return RELICS[offer.relicId!]!.name.toUpperCase();
     case 'purge': return 'RITE PURGE - STRIP ONE CARD';
     case 'tune-slot': return 'SPARE TUNE SLOT';
-    case 'heal': return 'FIELD REPAIRS - +10 INTEGRITY';
-    case 'restore': return 'FIELD REPAIRS - FULL RESTORE';
+    case 'heal': return 'PATCH THE HULL - +10 INTEGRITY';
+    case 'restore': return 'FULL RESTORE - TO FULL INTEGRITY';
   }
 }
 
