@@ -317,6 +317,7 @@ const REVEAL_RING_MS = 60;
 const MAX_REVEAL_RINGS = 8;
 const REJECT_FLASH_SECONDS = 0.45;
 const PANEL_INPUT_GRACE_MS = 400;
+const MENU_CLOSE_LEAK_MS = 600;
 const MENU_INPUT_GRACE_MS = 400;
 const MENU_GATE_HINT = 'ONE MOMENT - THE GATE IS STILL SETTLING';
 const FIZZLE_FLOAT_SECONDS = 0.8;
@@ -500,6 +501,7 @@ const codexIndex = requireElement<HTMLElement>('codex-index');
 const codexDetail = requireElement<HTMLElement>('codex-detail');
 const newGameOverlay = requireElement<HTMLElement>('new-game');
 const newGameTrainingNote = requireElement<HTMLElement>('new-game-training-note');
+const newGameNotice = requireElement<HTMLElement>('new-game-notice');
 const charterOverlay = requireElement<HTMLElement>('charter');
 const topUnit = requireElement<HTMLElement>('top-unit');
 const handBar = requireElement<HTMLElement>('hand');
@@ -4121,7 +4123,7 @@ function armMenuClosePress(at: { x: number; y: number } | null): void {
 
 function menuCloseLeak(x: number, y: number): boolean {
   if (menuClosePress === null) return false;
-  if (performance.now() - menuClosePress.at > PANEL_INPUT_GRACE_MS) return false;
+  if (performance.now() - menuClosePress.at > MENU_CLOSE_LEAK_MS) return false;
   return Math.hypot(x - menuClosePress.x, y - menuClosePress.y) <= 12;
 }
 
@@ -4145,6 +4147,7 @@ directDeploymentButton.addEventListener('click', (e) => {
   else {
     hideMenuOverlays();
     closeCrusadeOffer();
+    if (game.activeFight !== null) game.activeFight = null;
   }
   persistSnapshot();
   showCharter(CHARTER_TITLE, CHARTER_BODY);
@@ -4185,6 +4188,7 @@ charterAccept.addEventListener('click', (e) => {
 crusadeDecline.addEventListener('click', (e) => {
   if (menuGateClickRaced(e.target)) return;
   armMenuGate();
+  armMenuClosePress({ x: e.clientX, y: e.clientY });
   declineCrusadeOffer();
 });
 
@@ -5030,12 +5034,14 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
   if (saveOutcome.kind === 'loaded' && saveOutcome.save.migrated === true) {
     adoptMigratedSave(saveOutcome.save);
   }
+  let lostNotice = false;
   if (saveOutcome.kind === 'loaded'
     && (saveOutcome.save.lost === true || saveOutcome.save.playerHp <= 0)) {
     for (const note of saveOutcome.save.migrationNotes ?? []) appendRunLog(note);
     clearSave(localStorage);
     appendRunLog('The sleeping run is lost. A new run begins.');
     say('THE SLEEPING RUN IS LOST - A NEW RUN BEGINS');
+    lostNotice = true;
   } else if (saveOutcome.kind === 'corrupt') {
     appendRunLog('Save is corrupt. A new run begins.');
     say('THE SAVE IS CORRUPT - A NEW RUN BEGINS');
@@ -5045,6 +5051,7 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
   }
   charterOverlay.classList.add('hidden');
   openNewGamePrompt();
+  newGameNotice.classList.toggle('hidden', !lostNotice);
 }
 
 let last = performance.now();
