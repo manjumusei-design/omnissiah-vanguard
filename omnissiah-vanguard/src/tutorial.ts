@@ -357,10 +357,23 @@ export function createTutorialController(host: TutorialHost): {
     if (lesson.enterOn !== undefined) {
       index = next;
       awaitingEntry = true;
-      popup?.remove();
-      popup = null;
       host.setTaskLine(null);
       host.onLessonEntered?.(lesson);
+      const overlayElement = ensureOverlay();
+      popup?.remove();
+      popup = document.createElement('div');
+      popup.className = 'tutorial-popup-paragraph';
+      const entryLine = document.createElement('p');
+      entryLine.className = 'tutorial-popup-paragraph';
+      entryLine.textContent = 'Finish the enemy.';
+      popup.appendChild(entryLine);
+      const entrySkip = document.createElement('button');
+      entrySkip.id = 'tutorial-skip';
+      entrySkip.className = 'tutorial-popup-skip';
+      entrySkip.textContent = 'SKIP THE TRAINING';
+      entrySkip.addEventListener('click', () => skip());
+      popup.appendChild(entrySkip);
+      overlayElement.appendChild(popup);
       return;
     }
     showLesson(next);
