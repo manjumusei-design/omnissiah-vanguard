@@ -29,8 +29,7 @@ export function importStorageState(keys: readonly string[], json: string): void 
   const imported = parseImportedState(json);
   for (const key of keys) {
     const value = imported[key];
-    if (value === undefined) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    if (value !== undefined) localStorage.setItem(key, value);
   }
   markImportJustLanded();
   window.location.reload();
