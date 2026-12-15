@@ -1804,6 +1804,7 @@ function winFight(): void {
       emitTutorial('kill');
     } else {
       tutorialController.restartLesson();
+      flashError('THE FLOOR REBUILDS - THE SAME LESSON CONTINUES');
     }
     return;
   }

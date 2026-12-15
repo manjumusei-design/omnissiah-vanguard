@@ -74,7 +74,7 @@ export const TUTORIAL_LESSONS: TutorialLesson[] = [
       'Click an empty tile within reach. You can also spend 1 energy to reposition yourself if you are in sticky situations.',
       'Confirm spends 1 energy for each tile you cross.',
     ],
-    task: 'CLICK A TILE NEXT TO YOU',
+    task: 'CLICK A TILE, THEN PRESS CONFIRM',
     advance: { kind: 'await', event: 'walk' },
   },
   {

@@ -207,7 +207,7 @@ body.panels-hidden #rail-left {
   display: none;
 }
 
-body.combat #rail-east #floor-chip {
+body.combat #rail-east #floor-row {
   display: none;
 }
 
@@ -294,6 +294,24 @@ body.combat #rail-east #floor-chip {
 #rail-east #confirm:hover {
   border-color: var(--signal-green, #7ce08a);
   color: var(--signal-green, #7ce08a);
+}
+
+@media (max-height: 740px) {
+  #rail-east {
+    gap: 5px;
+  }
+
+  #rail-east #hud-actions {
+    gap: 5px;
+  }
+
+  #rail-east #hud-actions button {
+    padding: 3px 8px;
+  }
+
+  #integrity .bar {
+    width: 84px;
+  }
 }
 
 #hud-collapse {
@@ -1114,10 +1132,12 @@ body.no-motion .preview-card .art .seal {
   color: var(--readout-ink);
   text-shadow: 0 0 5px color-mix(in srgb, var(--brass) 50%, transparent);
   
-  overflow-x: hidden;
-  overflow-y: auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  text-overflow: ellipsis;
   user-select: none;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
 }
 
 .card .blurb::-webkit-scrollbar {
@@ -3171,7 +3191,7 @@ body.no-motion .tutorial-popup-continue {
   pointer-events: none;
 }
 
-#rail-east #modifier-info {
+#rail-east #hud-actions #modifier-info {
   pointer-events: auto;
   width: 22px;
   height: 22px;

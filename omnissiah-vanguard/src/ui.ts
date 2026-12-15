@@ -208,6 +208,10 @@ export function setFloorChip(
   el.setAttribute('title', arenaLabel !== null ? '' : entry === null ? '' : entry.codexLine);
 }
 
+export function stanceChipLabel(stance: StanceId): string | null {
+  return stance === 'standard' ? null : stance.toUpperCase();
+}
+
 export function setStanceChip(stance: StanceId): void {
   const el = requireElement('stance-chip');
   const label = stanceChipLabel(stance);
@@ -428,7 +432,7 @@ function cardTip(card: CardDef, kindLabel: string, doctrineTag: string | null, u
     cost: `${cost}${card.hpCost ? ` +${card.hpCost} HP` : ''}`,
     kind: tags.length > 0 ? `${kindLabel} - ${tags.join(' - ')}` : kindLabel,
     blurb: upgrade?.bonusLabel ? `${card.blurb} (${upgrade.bonusLabel.toLowerCase()})` : card.blurb,
-    gesture: isSelfCast(card) ? 'DOUBLE-CLICK TO SELF-CAST' : null,
+    gesture: isSelfCast(card) ? 'SELECT IT, THEN PRESS CONFIRM' : null,
   };
 }
 
@@ -964,6 +968,7 @@ export function renderUpgradeRows(
     host.appendChild(row);
   }
 }
+
 export function renderUpgradePicker(
   listHost: HTMLElement,
   previewHost: HTMLElement,
