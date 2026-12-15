@@ -407,9 +407,7 @@ body.combat #rail-east #floor-chip {
   padding: 0 22px 34px;
   
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
-  scrollbar-color: rgba(74, 53, 32, 0.45) transparent;
 }
 
 #log-entries::-webkit-scrollbar {
@@ -1118,8 +1116,6 @@ body.no-motion .preview-card .art .seal {
   
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--brass) transparent;
   user-select: none;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
 }
@@ -1919,7 +1915,7 @@ body.no-motion .preview-card .art .seal {
 
 #card-tip {
   position: fixed;
-  z-index: 2;
+  z-index: 8;
   max-width: 260px;
   background: var(--near-black);
   border: 1px solid var(--brass);
