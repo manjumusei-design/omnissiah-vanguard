@@ -1106,12 +1106,20 @@ function closeCrusadeOffer(): void {
   refreshCharterChrome();
 }
 
-function offerFirstCrusade(): void {
-  if (game.run.crusade !== null || game.run.fightsWon !== 1 || game.crusadeDeclined) return;
-  if (crusadeOffer !== null || crusadeOfferPending) return;
+function openCrusadeOffer(): void {
   crusadeOffer = drawCrusade(Math.random);
   crusadeOfferPending = false;
   showCrusadeOffer();
+}
+
+function offerFirstCrusade(): void {
+  if (game.run.crusade !== null || game.run.fightsWon !== 1 || game.crusadeDeclined) return;
+  if (crusadeOffer !== null || crusadeOfferPending) return;
+  if (!sanctumPanel.classList.contains('hidden')) {
+    crusadeOfferPending = true;
+    return;
+  }
+  openCrusadeOffer();
 }
 
 function acceptCrusadeOffer(): void {
@@ -2106,6 +2114,7 @@ function leaveSanctum(): void {
   }
   game.mode = 'explore';
   sanctumPanel.classList.add('hidden');
+  if (crusadeOfferPending && crusadeOffer === null) openCrusadeOffer();
   reclaimCard = null;
   reclaimKind = null;
   resetFusionPicks();
@@ -5002,7 +5011,13 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
   if (saveOutcome.kind === 'loaded' && saveOutcome.save.migrated === true) {
     adoptMigratedSave(saveOutcome.save);
   }
-  if (saveOutcome.kind === 'corrupt') {
+  if (saveOutcome.kind === 'loaded'
+    && (saveOutcome.save.lost === true || saveOutcome.save.playerHp <= 0)) {
+    for (const note of saveOutcome.save.migrationNotes ?? []) appendRunLog(note);
+    clearSave(localStorage);
+    appendRunLog('The sleeping run is lost. A new run begins.');
+    say('THE SLEEPING RUN IS LOST - A NEW RUN BEGINS');
+  } else if (saveOutcome.kind === 'corrupt') {
     appendRunLog('Save is corrupt. A new run begins.');
     say('THE SAVE IS CORRUPT - A NEW RUN BEGINS');
   } else if (saveOutcome.kind === 'outdated') {
