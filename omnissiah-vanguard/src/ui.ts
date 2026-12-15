@@ -386,6 +386,7 @@ function fitCardText(el: HTMLElement): void {
       if (!overflowing()) break;
       blurb.style.lineHeight = lineHeight;
     }
+    truncateBlurbText(blurb);
   }
 }
 
@@ -408,7 +409,6 @@ export function refitHandCards(): void {
       blurb.style.lineHeight = '';
     }
     fitCardText(card);
-    if (blurb) truncateBlurbText(blurb);
   }
 }
 

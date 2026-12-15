@@ -2595,9 +2595,18 @@ function applyHazardTick(state: CombatState, fighter: Fighter, events: CombatEve
   if (fighter.hp === 0) reapEnemy(state, fighter, events, rng);
 }
 
+function heldPlan(state: CombatState, enemy: Fighter, stasis: boolean): EnemyPlan {
+  const stats = phasedStats(enemyStats(enemy.typeId), stasis, phaseShiftTurn(state, enemy));
+  const dist = chebyshev(enemy.pos, state.player.pos);
+  const strikes = dist <= stats.attackRange
+    && (stats.attackRange === 1 || losClear(state.board, enemy.pos, state.player.pos));
+  return { movePath: [], attackTarget: strikes ? state.player.id : null };
+}
+
 export function enemyTurn(
   state: CombatState,
   rng: () => number,
+  holdGround = false,
 ): { state: CombatState; events: CombatEvent[] } {
   if (state.turn !== 'enemy') return { state, events: [] };
   let cur = cloneState(state);
@@ -2630,7 +2639,9 @@ export function enemyTurn(
       cur = turn.state;
       events.push(...turn.events);
     } else {
-      const plan = planner.plan!(cur, enemy, stasis, well);
+      const plan = holdGround
+        ? heldPlan(cur, enemy, stasis)
+        : planner.plan!(cur, enemy, stasis, well);
       const acted = runEnemyActivation(cur, enemy, plan, rng);
       cur = acted.state;
       events.push(...acted.events);
@@ -3902,7 +3913,7 @@ function betterCandidate(a: GridPos, b: GridPos, playerPos: GridPos): GridPos {
   return a.x < b.x ? a : b;
 }
 
-export function threatFor(state: CombatState, enemy: Fighter): Set<string> {
+export function threatFor(state: CombatState, enemy: Fighter, holdGround = false): Set<string> {
   if (hasStatus(enemy, 'scrambled')) return new Set<string>();
   const stats = enemyStats(enemy.typeId);
   const retreatsUnconditionally = enemy.typeId === 'gretchin'
@@ -3924,14 +3935,16 @@ export function threatFor(state: CombatState, enemy: Fighter): Set<string> {
     ? Infinity
     : trappedOutside ? chebyshev(enemy.pos, well.center) : GRAV_WELL_RADIUS;
   const threat = new Set<string>();
-  const destinations = reach(
-    state.board,
-    enemy.pos,
-    moveRange,
-    occupied,
-    stats.phases === true || phasing,
-    leapThrough,
-  ).filter((p) => well === null || chebyshev(p, well.center) <= moveCap);
+  const destinations = holdGround
+    ? [enemy.pos]
+    : reach(
+      state.board,
+      enemy.pos,
+      moveRange,
+      occupied,
+      stats.phases === true || phasing,
+      leapThrough,
+    ).filter((p) => well === null || chebyshev(p, well.center) <= moveCap);
   for (const source of destinations) {
     if (trappedOutside && source.x === enemy.pos.x && source.y === enemy.pos.y) continue;
     for (let dy = -stats.attackRange; dy <= stats.attackRange; dy++) {
@@ -3949,6 +3962,7 @@ export function threatFor(state: CombatState, enemy: Fighter): Set<string> {
 export function computeThreatCounts(
   state: CombatState,
   enemies: readonly Fighter[] = state.enemies,
+  holdGround = false,
 ): Map<string, number> {
   const strikes = new Map<string, number>();
   const markerlit = new Set<string>();
@@ -3956,7 +3970,7 @@ export function computeThreatCounts(
     if (enemy.hp <= 0) continue;
     const damage = enemyStrikeDamage(state, enemy);
     if (damage <= 0) continue;
-    for (const key of threatFor(state, enemy)) {
+    for (const key of threatFor(state, enemy, holdGround)) {
       strikes.set(key, (strikes.get(key) ?? 0) + damage);
       if (MARKERLIGHT_TYPES.has(enemy.typeId)) markerlit.add(key);
     }
