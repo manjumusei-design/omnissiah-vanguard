@@ -197,15 +197,15 @@ export function setTurnBanner(label: TurnBannerLabel | null): void {
   el.textContent = label ?? '';
 }
 
-export function setFloorChip(floorNumber: number, modifier: ModifierId | null = null): void {
+export function setFloorChip(
+  floorNumber: number,
+  modifier: ModifierId | null = null,
+  arenaLabel: string | null = null,
+): void {
   const el = requireElement('floor-chip');
   const entry = modifier === null ? null : FLOOR_MODIFIERS[modifier];
-  el.textContent = `FLOOR ${floorNumber}`;
-  el.setAttribute('title', entry === null ? '' : entry.codexLine);
-}
-
-export function stanceChipLabel(stance: StanceId): string | null {
-  return stance === 'standard' ? null : stance.toUpperCase();
+  el.textContent = arenaLabel ?? `FLOOR ${floorNumber}`;
+  el.setAttribute('title', arenaLabel !== null ? '' : entry === null ? '' : entry.codexLine);
 }
 
 export function setStanceChip(stance: StanceId): void {
