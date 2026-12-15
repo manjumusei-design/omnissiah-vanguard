@@ -1348,6 +1348,15 @@ body.no-motion .preview-card .art .seal {
   margin-bottom: 6px;
 }
 
+.card.reward .name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .card.relic {
   background: color-mix(in srgb, var(--brass) 22%, var(--void-dark));
   box-shadow:
