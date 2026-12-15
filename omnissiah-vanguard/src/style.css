@@ -456,7 +456,7 @@ body.combat #rail-east #floor-chip {
   left: 34px;
   width: max-content;
   max-width: calc(100% - 68px);
-  z-index: 3;
+  z-index: 12;
   pointer-events: none;
   background: color-mix(in srgb, var(--near-black) 94%, transparent);
   font-size: 10px;
@@ -600,7 +600,7 @@ body.combat #rail-east #floor-chip {
 
 #energy .pip {
   width: 12px;
-  height: 12px; 
+  height: 12px;
   border-radius: 50%;
   background: var(--signal-green);
   border: 1px solid var(--void-dark);
@@ -1179,7 +1179,7 @@ body.no-motion .preview-card .art .seal {
   padding: 24px 36px;
   text-align: center;
   
-  max-width: calc(100vw - 32px);
+  max-width: min(760px, calc(100vw - 32px));
 }
 
 #overlay-text {
