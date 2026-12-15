@@ -408,6 +408,21 @@ export function refitHandCards(): void {
       blurb.style.lineHeight = '';
     }
     fitCardText(card);
+    if (blurb) truncateBlurbText(blurb);
+  }
+}
+
+function truncateBlurbText(blurb: HTMLElement): void {
+  if (blurb.dataset === undefined) return;
+  const original = blurb.dataset.original ?? blurb.textContent ?? '';
+  if (original === '') return;
+  blurb.dataset.original = original;
+  blurb.textContent = original;
+  if (blurb.scrollHeight <= blurb.clientHeight) return;
+  const words = original.split(' ');
+  while (words.length > 1 && blurb.scrollHeight > blurb.clientHeight) {
+    words.pop();
+    blurb.textContent = `${words.join(' ')}…`;
   }
 }
 

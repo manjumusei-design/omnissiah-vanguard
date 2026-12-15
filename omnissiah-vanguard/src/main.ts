@@ -5022,6 +5022,7 @@ if (saveOutcome.kind === 'loaded' && saveOutcome.save.lost !== true) {
   pendingResume = saveOutcome.save;
   startOverlayRun.textContent = resumeIdentityLine(saveOutcome.save);
   startOverlay.classList.remove('hidden');
+  hideGlossaryPop();
   refreshCharterChrome();
   if (saveOutcome.save.migrated === true) adoptMigratedSave(saveOutcome.save);
 } else {
