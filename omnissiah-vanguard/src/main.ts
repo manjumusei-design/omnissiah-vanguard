@@ -3555,6 +3555,7 @@ function handleBoardPress(e: PointerEvent) {
     stagedSlot !== null && stagedId !== undefined,
     awaitingSecondPlacement(),
   );
+  let droppedToMove = false;
   if (route === 'attempt-cast' && stagedSlot !== null && stagedId !== undefined) {
     const spriteGrid = enemySpriteGridAt(
       e.clientX - rect.left,
@@ -3562,7 +3563,6 @@ function handleBoardPress(e: PointerEvent) {
     );
     const clickGrid = castClickGrid(g, spriteGrid, stagedId);
     let fallsToMove = false;
-    let droppedToMove = false;
     if (armedOnly) {
       const decision = stageClickDecision(viewState(), stagedId, clickGrid, 0);
       fallsToMove = (decision.kind === 'reject'
@@ -3593,6 +3593,7 @@ function handleBoardPress(e: PointerEvent) {
     return;
   }
   stageMove(path);
+  if (droppedToMove) flashError('NO TARGET THERE - MOVE STAGED');
 }
 
 canvas.addEventListener('pointerdown', (e) => {
