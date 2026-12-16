@@ -1499,7 +1499,11 @@ function refreshHud(): void {
   const combat = game.mode === 'combat';
     if (combat) {
       paths = computePaths(vs);
-      threat = computeThreatCounts(vs, demoFight ? undefined : visibleEnemies(vs));
+      threat = computeThreatCounts(
+        vs,
+        demoFight ? undefined : visibleEnemies(vs),
+        tutorialController !== null,
+      );
       if (vs.pendingTelegraph) {
         for (const key of vs.pendingTelegraph.tiles) {
           threat.set(key, Math.max(2, (threat.get(key) ?? 0) + 2));
@@ -3901,7 +3905,7 @@ function endTurnAction(): void {
     });
     return;
   }
-  const result = enemyTurn(ended.state, runRng);
+  const result = enemyTurn(ended.state, runRng, tutorialController !== null);
   const events = [...ended.events, ...result.events];
   applyPartsDeltas(events);
   if (!game.statusPrimerSeen
