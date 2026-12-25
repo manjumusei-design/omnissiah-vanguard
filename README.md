@@ -71,3 +71,5 @@ Production is a static Vite build. `npm run build` emits `dist/`, which can be
 served by any static host. If you deploy to Vercel, use the Vite framework
 preset, the build command `npm run build`, and the output directory `dist`.
 
+## AI usage
+Only for the mob assets, as well as debugging, testing and used somewhat on rigging an open source techpriest model and wherever notated on the files themselves. AI generated code snippets were tested thoroughly for integration.
